@@ -6,14 +6,14 @@ project_id = "kramflow-ci"
 
 [api]
 enabled = true
-port = 57321
+port = 27321
 schemas = ["public", "graphql_public"]
 extra_search_path = ["public", "extensions"]
 max_rows = 1000
 
 [db]
-port = 57322
-shadow_port = 57320
+port = 27322
+shadow_port = 27320
 major_version = 17
 
 [db.pooler]

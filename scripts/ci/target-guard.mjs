@@ -3,7 +3,7 @@
 // Nothing here makes a network request. There is deliberately no flag that switches a check off.
 
 export const CI_STACK_ID = "kramflow-ci";
-export const CI_API_PORT = "57321";
+export const CI_API_PORT = "27321";
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 // The `iss` claim of the keys the Supabase CLI signs for a local stack. Hosted keys carry `supabase` and a project ref.
 const LOCAL_ISSUER = "supabase-demo";
