@@ -193,12 +193,21 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
 
   // KF-202: what was typed survives a weak connection, a reload or a closed tab on this device, and says plainly that it is NOT sent yet. Only this identity's own draft, only while
   // the server has shown this person may use the kind.
-  useEffect(() => {
-    if (!canCreate) { setForm((f) => (Object.keys(f).length ? {} : f)); setRestored(false); return; } // eslint-disable-line react-hooks/set-state-in-effect
-    const d = { ...(readDraft(eventId, dk, true) ?? {}), ...(activeTarget ? { targetKind: activeTarget.kind, targetId: activeTarget.id } : {}) };
-    setForm(d);
-    setRestored(Object.keys(d).length > 0 && !activeTarget);
-  }, [dk, canCreate, eventId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Restored during render, not in an effect (2026-12 diagnosis of the full-run "doubled text" failure): an effect ran one
+  // commit AFTER the form became writable, so the field was briefly enabled and empty, and input in that gap was merged with
+  // or replaced by the restored draft. Adjusting state while rendering (the same pattern as reqKey above) means the first
+  // writable render already shows the draft. Same inputs as before: event, draft key and whether this kind may be written.
+  const restoreKey = `${eventId}\u0000${dk}\u0000${canCreate ? 1 : 0}`;
+  const [restoredKey, setRestoredKey] = useState<string | null>(null);
+  if (restoredKey !== restoreKey) {
+    setRestoredKey(restoreKey);
+    if (!canCreate) { setFormState((cur) => ({ dk, data: cur.dk === dk && Object.keys(cur.data).length === 0 ? cur.data : {} })); setRestored(false); }
+    else {
+      const d = { ...(readDraft(eventId, dk, true) ?? {}), ...(activeTarget ? { targetKind: activeTarget.kind, targetId: activeTarget.id } : {}) };
+      setFormState({ dk, data: d });
+      setRestored(Object.keys(d).length > 0 && !activeTarget);
+    }
+  }
   useEffect(() => {
     if (!access) { queueRef.current = []; setQueue([]); return; } // eslint-disable-line react-hooks/set-state-in-effect
     const { list } = prune(parseQueue(readDraft(eventId, "queue", true)), nowMs());
