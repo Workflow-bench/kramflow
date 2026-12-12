@@ -4,6 +4,7 @@ import path from "node:path";
 export default defineConfig({
   test: {
     environment: "node",
+    globalSetup: ["./qa/require-browser.ts"],
     include: ["**/*.test.ts"],
     exclude: ["node_modules", "e2e/**"],
   },

@@ -1,19 +1,23 @@
 # E2E tests
 
-Real end-to-end tests against the actual dev server and a real Supabase project — no mocking.
+Real end-to-end tests against the dev server and a real database — no mocking — but only ever a **throwaway local Supabase stack**. They refuse any other target (`scripts/ci/target-guard.mjs`) before making a request, and they fail, not skip, when something is missing. CI runs exactly these steps.
 
-## One-time setup
+## Running locally
 
+Needs Docker and the Supabase CLI (CI pins 3.0.0).
+
+```bash
+node scripts/ci/local-stack.mjs prepare /tmp/kf-stack        # a fresh directory each time
+supabase start --workdir /tmp/kf-stack
+node scripts/ci/local-stack.mjs env /tmp/kf-stack /tmp/kf-ci.env
+set -a; . /tmp/kf-ci.env; set +a
+KRAMFLOW_CI_ENV_FILE=/tmp/kf-ci.env node scripts/ci/provision-ci-account.mjs
+set -a; . /tmp/kf-ci.env; set +a
+npm run test:e2e                                             # starts its own server on port 3310
+supabase stop --workdir /tmp/kf-stack --no-backup
+rm -rf /tmp/kf-stack /tmp/kf-ci.env
 ```
-node --env-file=.env.local scripts/provision-test-account.mjs
-```
 
-Requires `NEXT_PUBLIC_SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY` in `.env.local` (same credentials `scripts/seed-mock.mjs` already uses). Creates (or resets the password on, if it already exists) a dedicated test operator account and writes its credentials to `.env.test.local` (gitignored). Safe to re-run any time.
+The variables exported above take priority over `.env.local`, so a hosted project configured there is not used.
 
-## Running
-
-```
-npm run test:e2e
-```
-
-Starts the dev server automatically (`playwright.config.ts`'s `webServer`) if one isn't already running. Without `.env.test.local` present, the golden-path test skips itself with a clear message rather than failing.
+The test removes only the events it created, by id.
