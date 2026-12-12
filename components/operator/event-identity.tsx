@@ -93,7 +93,7 @@ export function EventIdentity() {
               </div>
             )}
             {list.status === "loading" ? (
-              <p className="px-3 py-2 text-console-sm text-muted-2">Loading…</p>
+              <p role="status" className="px-3 py-2 text-console-sm text-muted-2">Loading…</p>
             ) : list.status === "error" ? (
               <p className="px-3 py-2 text-console-sm text-status-orange" role="status">Couldn&apos;t load your other events.</p>
             ) : others.length === 0 ? (

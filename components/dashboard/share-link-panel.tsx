@@ -230,7 +230,7 @@ export function ShareLinkPanel({
       </div>
 
       <div className="mt-5 flex flex-col gap-2">
-        {links === null && <p className="text-console-meta text-muted-2">Loading…</p>}
+        {links === null && <p role="status" className="text-console-meta text-muted-2">Loading…</p>}
 
         {links !== null && links.length === 0 && (
           <EmptyState

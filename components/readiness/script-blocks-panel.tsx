@@ -175,7 +175,7 @@ function ScriptEditorInner({ form, draft, eventId, blocks, onChanged, lateRef, r
           }, (sent) => ({ ...sent, text: "" }));
         }}>
           <label className="flex max-w-xs flex-col gap-1 text-console-sm text-primary">Kind
-            <select className="min-h-10 rounded-control border border-line bg-surface px-2" value={draft.kind} onChange={(e) => form.set({ ...draft, kind: e.target.value as BlockKind })}><option value="spoken">Spoken words</option><option value="technical">Technical instruction</option><option value="operator_private">Operator-only note</option></select>
+            <select className="min-h-10 rounded-control border border-line bg-raised px-2" value={draft.kind} onChange={(e) => form.set({ ...draft, kind: e.target.value as BlockKind })}><option value="spoken">Spoken words</option><option value="technical">Technical instruction</option><option value="operator_private">Operator-only note</option></select>
           </label>
           <label className="flex flex-col gap-1 text-console-sm text-primary">Text<Textarea rows={3} maxLength={2000} value={draft.text} onChange={(e) => form.set({ ...draft, text: e.target.value })} /></label>
           <WhyDisabled id="why-block" text={busy ? "Add block is unavailable: an earlier change on this cue is waiting for an answer. Check it below, or stop tracking it." : !draft.text.trim() ? "Add block is unavailable: type the text first." : null} />

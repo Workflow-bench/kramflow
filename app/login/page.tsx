@@ -137,7 +137,7 @@ function LoginForm() {
             <label htmlFor="password" className="text-[14px] leading-5 text-muted">
               Password
             </label>
-            <Link href={resetHref} className="text-[14px] leading-5 text-primary hover:underline">
+            <Link href={resetHref} className="inline-flex items-center min-h-6 [@media(pointer:coarse)]:min-h-11 text-[14px] leading-5 text-primary hover:underline">
               Forgot password?
             </Link>
           </div>

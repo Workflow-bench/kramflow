@@ -466,7 +466,12 @@ export default function RemotePage() {
   // ---- Header and session choices (shared by the normal view and the recovery views) ------------------------------------------------------------------
   const goBack = (e: React.MouseEvent) => { if (anyDirty) { e.preventDefault(); setAsk({ to: "nav", href: `/e/${eventId}/operator` }); } };
   const chips = (
-    <div className="flex gap-1.5 overflow-x-auto mt-3 pb-1 -mx-1 px-1" data-session-chips>
+    <div
+      role="group"
+      aria-label="Sessions. Choosing one makes it the active session on the displays"
+      className="flex gap-1.5 overflow-x-auto mt-3 pb-1 -mx-1 px-1"
+      data-session-chips
+    >
       {sessions.map((s) => {
         const switchDisabled = s.id !== state.activeSessionId && !canSwitchTo(s.id);
         return (
@@ -478,10 +483,10 @@ export default function RemotePage() {
               aria-current={s.id === state.activeSessionId ? "true" : undefined}
               aria-label={`${s.dayLabel} ${s.sessionLabel}${sessionStateSuffix(s)}`}
               className={cn(
-                "shrink-0 rounded-panel px-3 py-1.5 text-left transition-colors",
+                "shrink-0 min-h-11 rounded-panel border px-3 py-1.5 text-left transition-colors",
                 switchDisabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
                 "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-                s.id === state.activeSessionId ? "bg-card text-primary" : "text-muted-2"
+                s.id === state.activeSessionId ? "border-line bg-card text-primary" : "border-line-soft text-muted-2 hover:bg-card-hover"
               )}
             >
               <p className="text-caption font-medium">{s.dayLabel}</p>
@@ -496,11 +501,13 @@ export default function RemotePage() {
   );
   const topRow = (label: string, counter: string | null) => (
     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-      <div className="flex items-center gap-1.5 min-w-0 flex-1">
+      {/* F03: a minimum basis makes the status cluster wrap below instead of squeezing the heading to one letter per line;
+          overflow-wrap:anywhere still breaks a single unbroken long name inside the viewport. */}
+      <div className="flex items-center gap-1.5 flex-1 min-w-0 basis-[min(100%,9rem)]">
         <LinkButton href={`/e/${eventId}/operator`} onClick={goBack} variant="ghost" size="sm" square aria-label="Back to Console" className="h-11 w-11 -ml-1.5 -my-1.5 shrink-0">
           <ChevronLeft className="h-4 w-4" strokeWidth={2} />
         </LinkButton>
-        <p className={`text-caption text-muted-2 ${WRAP}`}>{label}</p>
+        <h1 className={`text-caption text-muted-2 ${WRAP}`}>{label}</h1>
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
         {/* Console variant of the connection badge, the same one Operator's EventShellHeader shows (Remote keeps its own compact header, not the full shell). */}
@@ -526,9 +533,14 @@ export default function RemotePage() {
       </div>
     );
     else if (sessions.length === 0) inner = <p className={`text-body text-muted ${WRAP}`} data-no-sessions>No sessions yet. Add one from the Operator dashboard.</p>;
+    else if (!state.activeSessionId) inner = (
+      <p className={`text-body text-muted ${WRAP}`} data-no-live-session>
+        No session is active yet. Choosing one above makes it the active session on the displays. Or go back to the Console. Nothing has changed.
+      </p>
+    );
     else inner = (
       <p className={`text-body text-muted ${WRAP}`} data-session-unavailable>
-        The session the show is on can&apos;t be read from here. Pick one below, or go back to the Console. Nothing was changed.
+        The session the show is on can&apos;t be read from here. Pick one above, or go back to the Console. Nothing was changed.
       </p>
     );
     return (

@@ -79,19 +79,22 @@ export default function EmergencyPackPage() {
 
   return (
     <main className="min-h-screen bg-white text-black">
-      <div className="print:hidden sticky top-0 flex items-center justify-between gap-3 border-b border-neutral-200 bg-white px-6 h-14">
+      {/* F06 (whole-app audit): the toolbar wraps on narrow screens and enlarged text instead of crushing the print action
+          into one word per line and clipping it at the edge. Paper pages keep their light, native controls (print preview
+          shares this markup), sized for touch. Print content and behaviour are unchanged. */}
+      <div className="print:hidden sticky top-0 z-10 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-neutral-200 bg-white px-4 sm:px-6 py-2 min-h-14">
         <LinkButton href={`/e/${eventId}/operator/cue-sheet`} variant="ghost" size="sm">
           <ChevronLeft className="h-4 w-4" strokeWidth={2} />
           Back
         </LinkButton>
-        <label className="flex items-center gap-2 text-sm text-neutral-600">
+        <label className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-neutral-600">
           Made from
-          <select value={source} onChange={(e) => { setState({ kind: "loading" }); setSource(e.target.value); }} className="rounded border border-neutral-300 bg-white px-2 py-1 text-sm text-black" aria-label="Made from">
+          <select value={source} onChange={(e) => { setState({ kind: "loading" }); setSource(e.target.value); }} className="min-h-9 max-w-full min-w-0 rounded border border-neutral-300 bg-white px-2 py-1 text-sm text-black [@media(pointer:coarse)]:min-h-11" aria-label="Made from">
             <option value="current">The plan as it is now</option>
             {issues.map((i) => (<option key={i.id} value={i.id}>Issued version {i.versionNumber}{i.label ? `: ${i.label}` : ""}</option>))}
           </select>
         </label>
-        <Button variant="primary" size="sm" onClick={() => window.print()} disabled={state.kind !== "ready"}>
+        <Button variant="primary" size="sm" className="h-auto min-h-8 max-w-full py-1.5 text-left" onClick={() => window.print()} disabled={state.kind !== "ready"}>
           <Printer className="h-4 w-4" strokeWidth={2} />
           Print / Save as PDF
         </Button>

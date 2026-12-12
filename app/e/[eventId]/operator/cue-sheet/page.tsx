@@ -337,6 +337,26 @@ export default function CueSheetPage() {
 
   const [rows, setRows] = useState<ProgramRow[] | null>(null);
   const rowsRef = useRef<ProgramRow[] | null>(null);
+  // F01/F07: the sticky command row may wrap (narrow screens, enlarged text), so the sticky section headers below read its real
+  // height from --plan-bar-h instead of assuming a fixed h-14. Set on the bar's parent, which also contains those headers.
+  const commandBarRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const bar = commandBarRef.current;
+    const host = bar?.parentElement;
+    if (!bar || !host || typeof ResizeObserver === "undefined") return;
+    // When the wrapped bar would cover more than 30% of the window (narrow screen + large text), it stops sticking, so it
+    // never hides most of the list; the section headers then stick to the top edge.
+    const apply = () => {
+      const h = Math.ceil(bar.getBoundingClientRect().height);
+      const tall = h > window.innerHeight * 0.3;
+      bar.toggleAttribute("data-tall", tall);
+      host.style.setProperty("--plan-bar-h", tall ? "0px" : `${h}px`);
+    };
+    const ro = new ResizeObserver(apply);
+    ro.observe(bar);
+    window.addEventListener("resize", apply);
+    return () => { ro.disconnect(); window.removeEventListener("resize", apply); host.style.removeProperty("--plan-bar-h"); };
+  }, []);
   useEffect(() => {
     rowsRef.current = rows;
   }, [rows]);
@@ -1493,12 +1513,12 @@ export default function CueSheetPage() {
           scrolling 244 rows) so it never wraps, which is what makes a
           single fixed `top-14` on the partition headers below correct at
           every breakpoint instead of guessed. */}
-      <div className="sticky top-0 z-20 bg-background/95 backdrop-blur-sm border-b border-line-soft">
-        <div className="flex items-center justify-between gap-3 px-4 sm:px-6 h-14">
+      <div ref={commandBarRef} className="sticky top-0 z-20 data-[tall]:static bg-background/95 backdrop-blur-sm border-b border-line-soft">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 sm:px-6 py-2 min-h-14">
           {sessions.length === 0 ? (
             <p className="text-console-sm text-muted-2 truncate">No sessions yet. Add one to start building the cue sheet.</p>
           ) : (
-            <div className="flex items-center gap-1 min-w-0">
+            <div className="flex flex-1 flex-wrap basis-[min(100%,15rem)] items-center gap-1 min-w-0 sm:flex-none sm:flex-nowrap sm:basis-auto">
               {/* Names what this picker does BEFORE it is used: it changes the session shown here, never the session on the displays (that is Run's picker). */}
               <span className="shrink-0 text-console-meta text-muted-2" data-session-picker-role="viewing">Viewing</span>
               <Select
@@ -1516,7 +1536,7 @@ export default function CueSheetPage() {
                 }))}
                 placeholder="Select a session…"
                 aria-label="Viewing session"
-                className="w-36 sm:w-64"
+                className="min-w-0 flex-1 basis-[min(100%,9rem)] sm:flex-none sm:basis-auto sm:w-64"
               />
               {moreItems.length > 0 && <OverflowMenu items={moreItems} iconOnly label="Session actions" />}
               {/* F06: say which session is live when it isn't the one being
@@ -1948,7 +1968,7 @@ export default function CueSheetPage() {
                   />
                 )}
               </div>
-              <div className="flex items-center gap-2 flex-1 sm:flex-none justify-end">
+              <div className="flex flex-wrap items-center gap-2 flex-1 sm:flex-none justify-end">
                 {!searching && collapsibleKeys.length > 1 && (
                   <Button
                     variant="ghost"
@@ -1992,7 +2012,7 @@ export default function CueSheetPage() {
                     aria-label="Search cues, notes and presenters"
                     aria-describedby={searching ? "cue-search-scope" : undefined}
                     title={SEARCH_SCOPE_TEXT}
-                    className="min-w-0 flex-1 sm:flex-none sm:w-60"
+                    className="min-w-[min(100%,12rem)] flex-1 sm:flex-none sm:w-60"
                   />
                 )}
               </div>
@@ -2012,11 +2032,11 @@ export default function CueSheetPage() {
               <div className="mt-3 flex flex-col gap-1" data-filter-bar>
                 <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter cues">
                   {FILTER_ORDER.map((k) => (
-                    <button key={k} type="button" aria-pressed={filters.includes(k)} onClick={() => { setFilters((f) => toggleFilter(f, k)); setSelected(new Set()); }} className={cn("min-h-9 rounded-full border px-3 text-console-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent", filters.includes(k) ? "border-accent bg-accent/15 text-primary" : "border-line-soft text-muted hover:text-primary")}>
+                    <button key={k} type="button" aria-pressed={filters.includes(k)} onClick={() => { setFilters((f) => toggleFilter(f, k)); setSelected(new Set()); }} className={cn("min-h-9 [@media(pointer:coarse)]:min-h-11 rounded-full border px-3 text-console-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent", filters.includes(k) ? "border-accent bg-accent/15 text-primary" : "border-line-soft text-muted hover:text-primary")}>
                       {FILTER_DEFS[k].label}{filters.includes(k) && afterChips ? ` (${afterChips.removedBy[k]} hidden)` : ""}
                     </button>
                   ))}
-                  {filters.length > 0 && <button type="button" onClick={() => { setFilters([]); setSelected(new Set()); }} className="min-h-9 px-2 text-console-sm text-muted underline cursor-pointer">Clear filters</button>}
+                  {filters.length > 0 && <button type="button" onClick={() => { setFilters([]); setSelected(new Set()); }} className="min-h-9 [@media(pointer:coarse)]:min-h-11 px-2 text-console-sm text-muted underline cursor-pointer">Clear filters</button>}
                 </div>
                 {filters.length > 0 && <p role="status" className="text-console-meta text-muted-2">{filterSummary(afterChips?.kept.length ?? 0, afterHide?.kept.length ?? 0, filters)} Cues on air are always shown.</p>}
                 {afterHide && afterHide.hiddenCount > 0 && (
@@ -2078,20 +2098,24 @@ export default function CueSheetPage() {
             )}
             <div
               role="table"
+              // F01: query container for the rows. Its width is compared in rem, which follows the reader's text size, so rows
+              // stack (controls above, cue name full width below) only when text is large for the width — e.g. 320px at 200%
+              // text — and keep the dense one-line grid at ordinary sizes.
+              className="@container"
               style={colsStyle}
               aria-label={`${activeSession?.dayLabel ?? ""} ${activeSession?.sessionLabel ?? ""} cue sheet`.trim()}
             >
               {filteredRows && filteredRows.length > 0 && (
                 <div
                   role="row"
-                  className="mt-4 grid grid-cols-[1.25rem_1rem_1fr_6rem] sm:[grid-template-columns:var(--plan-cols)] items-center gap-2 sm:gap-3 px-3 pb-2 border-b border-line"
+                  className="mt-4 grid grid-cols-[1.25rem_1rem_minmax(0,1fr)_auto] sm:[grid-template-columns:var(--plan-cols)] items-center gap-2 sm:gap-3 px-3 pb-2 border-b border-line"
                 >
                   <span role="columnheader" aria-label="Reorder" />
                   <span role="columnheader" aria-label="Select" />
                   <span role="columnheader" className="hidden sm:block text-console-label text-muted-2 text-right">#</span>
                   <span role="columnheader" className="text-console-label text-muted-2">Item</span>
                   {cols.shown.map((c) => (
-                    <span key={c.column.id} role="columnheader" className={cn("hidden sm:block text-console-label text-muted-2 truncate", c.def.align === "right" ? "text-right" : "text-left", c.column.pinned && "sm:sticky sm:z-10 bg-surface")} style={c.column.pinned ? { left: colsUi.pins.get(c.column.id) } : undefined}>{c.def.label}</span>
+                    <span key={c.column.id} role="columnheader" className={cn("hidden sm:block text-console-label text-muted-2 truncate", c.def.align === "right" ? "text-right" : "text-left", c.column.pinned && "sm:sticky sm:z-10 bg-background")} style={c.column.pinned ? { left: colsUi.pins.get(c.column.id) } : undefined}>{c.def.label}</span>
                   ))}
                   <span role="columnheader" aria-label="Actions" />
                 </div>
@@ -2238,7 +2262,7 @@ export default function CueSheetPage() {
                     const sec = item.section;
                     return (
                       <div key={sec.id} role="rowgroup" data-section-id={sec.id}>
-                        <div className="sticky top-14 z-10 flex items-center gap-2.5 bg-background/95 backdrop-blur-sm px-3 py-2 mt-6 first:mt-0 border-b border-line">
+                        <div className="sticky top-[var(--plan-bar-h,3.5rem)] z-10 flex items-center gap-2.5 bg-background/95 backdrop-blur-sm px-3 py-2 mt-6 first:mt-0 border-b border-line">
                           <h3 tabIndex={-1} data-section-heading={sec.id} className="text-console-label text-muted truncate rounded-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
                             {sec.label}
                           </h3>
@@ -2273,7 +2297,7 @@ export default function CueSheetPage() {
                       // matches the sticky command row's own fixed h-14
                       // exactly — reliable now that that row can no longer
                       // wrap to a second line (see its own comment).
-                      <div className="sticky top-14 z-10 flex items-center gap-2.5 bg-background/95 backdrop-blur-sm px-3 py-2 mt-6 first:mt-0 border-b border-line">
+                      <div className="sticky top-[var(--plan-bar-h,3.5rem)] z-10 flex items-center gap-2.5 bg-background/95 backdrop-blur-sm px-3 py-2 mt-6 first:mt-0 border-b border-line">
                         {/* KF-078: a real disclosure button. It names the section and what it hides,
                             and expanded/collapsed is exposed to assistive tech, not just drawn. */}
                         <button
@@ -2609,7 +2633,7 @@ function ProgramRowView({
         // (display:none removes them as grid items, hence the different
         // column count) and the time reappears on the meta line instead.
         "group grid items-center gap-2 sm:gap-3 px-3 border-b border-line-soft scroll-mt-28 focus:outline-none",
-        "grid-cols-[1.25rem_1rem_1fr_6rem] sm:[grid-template-columns:var(--plan-cols)]",
+        "grid-cols-[1.25rem_1rem_minmax(0,1fr)_auto] sm:[grid-template-columns:var(--plan-cols)] @max-[17rem]:gap-y-1 @max-[17rem]:py-2",
         DENSITY_ROW[colsUi.density],
         "transition-colors duration-[110ms] ease-out",
         // Selection is a full tinted fill, not a coloured left border —
@@ -2631,7 +2655,8 @@ function ProgramRowView({
           checked={selected}
           hideLabel
           label={`Select ${row.name}`}
-          className="shrink-0"
+          // Touch: 24×40 hit area (WCAG 2.5.8 size) extended right into the gap and vertically inside the row only, so it never overlaps the drag handle's own spill on the left.
+          className="relative shrink-0 [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:left-0 [@media(pointer:coarse)]:after:-right-2 [@media(pointer:coarse)]:after:-inset-y-3 [@media(pointer:coarse)]:after:content-['']"
           // Letting the native toggle run and reading it back in onChange
           // (rather than preventDefault-ing the click and computing the next
           // state ourselves) avoids a real React quirk: calling
@@ -2669,7 +2694,7 @@ function ProgramRowView({
         )}
       </span>
 
-      <div role="cell" aria-label="Item" className="min-w-0">
+      <div role="cell" aria-label="Item" className="min-w-0 @max-[17rem]:col-span-full @max-[17rem]:row-start-2">
         <div className="flex items-center gap-2 min-w-0">
           {/* Colour tag as a dot beside the title rather than a chip on its
               own line — at this density a chip per row doubles the row
@@ -2712,11 +2737,12 @@ function ProgramRowView({
             onClick={onEdit}
             title={row.name}
             className={cn(
-              "min-w-0 text-left text-console-row line-clamp-2 [overflow-wrap:anywhere] sm:line-clamp-1 sm:truncate cursor-pointer rounded-control hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+              "relative min-w-0 text-left text-console-row cursor-pointer rounded-control [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:inset-x-0 [@media(pointer:coarse)]:after:-inset-y-3 [@media(pointer:coarse)]:after:content-[''] hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
               isCurrent ? "text-primary font-semibold" : "text-primary font-medium"
             )}
           >
-            {row.name}
+            {/* The clamp lives on this span: overflow:hidden on the button would clip its touch hit-area extension (::after). */}
+            <span className="block line-clamp-2 [overflow-wrap:anywhere] sm:line-clamp-1 sm:truncate">{row.name}</span>
           </button>
           {/* CURRENT/NEXT/ON DECK — the exact words and the exact color
               pairing (status-green / status-blue / muted-2) Console's
@@ -2783,7 +2809,7 @@ function ProgramRowView({
       {colsUi.shown.map((c) => {
         const id = c.column.id;
         const pin = c.column.pinned ? { left: colsUi.pins.get(id) } : undefined;
-        const pinCls = c.column.pinned ? "sm:sticky sm:z-10 bg-surface" : "";
+        const pinCls = c.column.pinned ? "sm:sticky sm:z-10 bg-background" : "";
         if (id === "duration") {
           // Orange, not just muted "—", when a real timed item (not a deliberately duration-less break) is missing one: a blank duration can't
           // contribute to schedule math, drift or the live countdown, so it is flagged where the operator is already looking.
@@ -2820,7 +2846,7 @@ function ProgramRowView({
           stop, just closes the "aria-label with no visible hint for a
           sighted mouse user" gap DESIGN.md's component table calls out for
           icon-only controls. */}
-      <div role="cell" aria-label="Actions" className="flex items-center justify-end gap-2 opacity-60 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-[110ms]">
+      <div role="cell" aria-label="Actions" className="flex items-center justify-end gap-2 @max-[17rem]:col-start-4 opacity-60 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-[110ms]">
         {/* F05: Edit stays one visible tap on desktop (and the title edits
             on every size); move and delete are grouped in one named menu,
             which also gives reordering a click/tap path besides dragging. */}

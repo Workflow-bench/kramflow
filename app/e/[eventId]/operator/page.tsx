@@ -1,5 +1,6 @@
 "use client";
 
+import { LoadingState } from "@/components/ui/loading-state";
 import { useEffect, useState } from "react";
 import { ChevronDown, FileSpreadsheet, FlaskConical, Users } from "lucide-react";
 import { useEventStore, useConnectionStatus } from "@/lib/store";
@@ -134,12 +135,9 @@ export default function OperatorPage() {
         // both states rendered identical copy, so a slow connection looked
         // exactly like a wiped-out event for the ~1-1.5s hydration window
         // (2026-09-01 UI/UX audit, P1 finding #2).
-        <div
-          className="flex-1 flex flex-col items-center justify-center gap-4 px-4 sm:px-6 xl:px-12 py-16"
-          role="status"
-          aria-live="polite"
-        >
-          <p className="text-console-sm text-muted">Loading sessions…</p>
+        <div className="flex-1 flex flex-col items-center justify-center gap-4 px-4 sm:px-6 xl:px-12 py-16">
+          {/* F12: the shared loading state (role=status, polite) instead of a bare paragraph. */}
+          <LoadingState title="Loading sessions…" className="py-0" />
         </div>
       ) : session ? (
         <OperatorGrid
@@ -154,6 +152,8 @@ export default function OperatorPage() {
         <div className="flex-1 flex items-center justify-center px-4 sm:px-6 xl:px-12 py-16">
           <EmptyState
             title={sessions.length === 0 ? "No sessions yet." : "Select a session to get started."}
+            // D-01: truthful pointer to the existing control, no new shortcut — choosing a session here changes every display.
+            body={sessions.length === 0 ? undefined : "Choose one with Active session at the top. Choosing a session changes what every display shows."}
             action={
               sessions.length === 0 && (
                 <LinkButton href={`/e/${eventId}/operator/cue-sheet`} variant="primary" size="sm">

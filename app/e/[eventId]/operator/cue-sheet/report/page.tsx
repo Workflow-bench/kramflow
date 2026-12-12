@@ -107,7 +107,7 @@ export default function TimingReportPage() {
 
         <section className="mt-10 print:break-before-page" aria-label="Closeout" data-closeout>
           <h2 className="text-lg font-medium border-b border-neutral-300 pb-1.5">Closeout</h2>
-          {closeout === null && <p className="mt-3 text-sm text-neutral-500">Loading…</p>}
+          {closeout === null && <p role="status" className="mt-3 text-sm text-neutral-500">Loading…</p>}
           {closeout === "error" && <p className="mt-3 text-sm text-red-700" role="alert">Couldn&apos;t read the incidents and exceptions. That is not &ldquo;none&rdquo;.</p>}
           {closeout === "off" && <p className="mt-3 text-sm text-neutral-500">Incidents and exceptions aren&apos;t enabled on this database, so none were kept.</p>}
           {closeout && closeout !== "off" && closeout !== "error" && (closeout.empty ? <p className="mt-3 text-sm text-neutral-500">Nothing was recorded. That does not mean nothing happened.</p> : (

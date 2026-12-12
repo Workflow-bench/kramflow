@@ -117,22 +117,24 @@ export function EventsDashboard({ initialEvents }: { initialEvents: EventSummary
   const sortedEvents = [...events].sort((a, b) => Number(b.isLive) - Number(a.isLive));
 
   const createField = (
-    <>
-      <Input
+    <div className="flex flex-wrap items-end gap-2 w-full sm:w-auto">
+      <label className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-none">
+        <span className="text-console-meta text-muted">New event name</span>
+        <Input
         value={newName}
         onChange={(e) => setNewName(e.target.value)}
         placeholder="e.g. Satsang Shibir 2027"
-        aria-label="New event name"
-        className="w-56"
+        className="w-full sm:w-56"
         onKeyDown={(e) => {
           if (e.key === "Enter") handleCreate();
         }}
       />
+      </label>
       <Button variant="primary" size="sm" onClick={handleCreate} loading={creating}>
         <Plus className="h-4 w-4" strokeWidth={2} />
         Create Event
       </Button>
-    </>
+    </div>
   );
 
   return (
@@ -153,7 +155,7 @@ export function EventsDashboard({ initialEvents }: { initialEvents: EventSummary
             {events.length > 0 && <span className="text-console-meta text-muted-2 font-normal ml-2">{events.length}</span>}
           </h2>
           {events.length > 0 && (
-            <div className="flex items-center gap-2 flex-wrap">{createField}</div>
+            <div className="flex w-full items-center gap-2 flex-wrap sm:w-auto">{createField}</div>
           )}
         </div>
 
@@ -228,9 +230,9 @@ function EventRow({ event, onRequestDelete }: { event: EventSummary; onRequestDe
         event.isLive ? "bg-status-green/10" : "hover:bg-card-hover"
       )}
     >
-      <div className="min-w-0 flex-1 basis-64">
+      <div className="min-w-0 flex-1 basis-[min(100%,16rem)]">
         <div className="flex items-center gap-2 flex-wrap">
-          <h3 className={cn("text-console-row truncate", event.isLive ? "text-primary font-semibold" : "text-primary font-medium")}>
+          <h3 title={event.name} className={cn("min-w-0 text-console-row line-clamp-2 [overflow-wrap:anywhere]", event.isLive ? "text-primary font-semibold" : "text-primary font-medium")}>
             {event.name}
           </h3>
           {event.lifecycle === "live" && <OperationalStatus kind="live" />}
@@ -246,10 +248,10 @@ function EventRow({ event, onRequestDelete }: { event: EventSummary; onRequestDe
             </Badge>
           )}
         </div>
-        <p className="text-console-meta text-muted-2 mt-0.5 truncate">{meta}</p>
+        <p className="text-console-meta text-muted-2 mt-0.5 [overflow-wrap:anywhere]">{meta}</p>
       </div>
 
-      <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+      <div className="flex flex-wrap items-center gap-1.5 min-w-0 ml-auto">
         {/* F08: an event with no cues yet starts in Plan; anything with
             cues opens Run. Run stays one menu item away either way. */}
         {(event.itemCount ?? 1) === 0 ? (

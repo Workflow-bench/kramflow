@@ -326,7 +326,7 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
       <p className="mt-1 text-console-sm text-muted">Small records around the plan. They never change the plan, the timing or what is on air.</p>
       <div role="group" aria-label="Record families" className="mt-4 flex flex-wrap gap-2">
         {FAMILIES.map((f) => (
-          <button key={f.id} type="button" aria-pressed={family === f.id} onClick={() => pickFamily(f.id)} className={`min-h-9 rounded-full border px-3 text-console-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${family === f.id ? "border-accent bg-accent/15 text-primary" : "border-line-soft text-muted hover:text-primary"}`}>{f.label}</button>
+          <button key={f.id} type="button" aria-pressed={family === f.id} onClick={() => pickFamily(f.id)} className={`min-h-9 [@media(pointer:coarse)]:min-h-11 rounded-full border px-3 text-console-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${family === f.id ? "border-accent bg-accent/15 text-primary" : "border-line-soft text-muted hover:text-primary"}`}>{f.label}</button>
         ))}
       </div>
       <p className="mt-2 text-console-meta text-muted-2">{FAMILIES.find((f) => f.id === family)?.blurb}</p>
@@ -334,7 +334,7 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
       {family === "collaboration" && <QuietHours eventId={eventId} />}
       {kinds.length > 1 && (
         <div role="group" aria-label="Kind" className="mt-3 flex flex-wrap gap-2">
-          {kinds.map((k) => <button key={k} type="button" aria-pressed={kind === k} onClick={() => { setKind(k); setErrors({}); setNote(null); }} className={`min-h-9 px-3 text-console-sm cursor-pointer rounded-control ${kind === k ? "bg-raised text-primary" : "text-muted hover:text-primary"}`}>{KINDS[k].label}</button>)}
+          {kinds.map((k) => <button key={k} type="button" aria-pressed={kind === k} onClick={() => { setKind(k); setErrors({}); setNote(null); }} className={`min-h-9 [@media(pointer:coarse)]:min-h-11 px-3 text-console-sm cursor-pointer rounded-control ${kind === k ? "bg-raised text-primary" : "text-muted hover:text-primary"}`}>{KINDS[k].label}</button>)}
         </div>
       )}
 
@@ -554,7 +554,7 @@ function FieldInput({ id, spec, value, error, locked, onChange }: { id: string; 
   else if (spec.type === "datetime") input = <Input id={id} type="datetime-local" value={typeof value === "string" ? toLocal(value) : ""} onChange={(e) => onChange(toIso(e.target.value))} aria-invalid={!!error} />;
   else if (spec.type === "number") input = <Input id={id} type="number" min={0} value={typeof value === "number" ? value : ""} onChange={(e) => onChange(e.target.value === "" ? undefined : Number(e.target.value))} aria-invalid={!!error} />;
   else if (spec.type === "bool") input = <label className="flex items-center gap-2 text-console-sm text-primary"><input id={id} type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked ? true : undefined)} /> Yes</label>;
-  else if (spec.type === "select") input = <select id={id} disabled={locked} className="min-h-10 min-w-0 max-w-full rounded-control border border-line bg-surface px-2 text-console-sm" value={(value as string) ?? ""} onChange={(e) => onChange(e.target.value)} aria-invalid={!!error}><option value="">Choose…</option>{spec.options?.map((o) => <option key={o} value={o}>{o.replace("_", " ")}</option>)}</select>;
+  else if (spec.type === "select") input = <select id={id} disabled={locked} className="min-h-10 min-w-0 max-w-full rounded-control border border-line bg-raised px-2 text-console-sm" value={(value as string) ?? ""} onChange={(e) => onChange(e.target.value)} aria-invalid={!!error}><option value="">Choose…</option>{spec.options?.map((o) => <option key={o} value={o}>{o.replace("_", " ")}</option>)}</select>;
   else if (spec.type === "list") input = <Textarea id={id} rows={2} placeholder="One per line" value={typeof value === "string" ? value : Array.isArray(value) ? value.filter((x): x is string => typeof x === "string").join("\n") : ""} onChange={(e) => onChange(e.target.value)} aria-invalid={!!error} />;
   else input = <Input id={id} value={(value as string) ?? ""} readOnly={locked} onChange={(e) => onChange(e.target.value)} aria-invalid={!!error} />;
   return (

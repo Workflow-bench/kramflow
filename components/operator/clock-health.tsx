@@ -112,7 +112,7 @@ export function ClockHealth({
               // Border is always present (transparent when quiet) so the
               // footprint never changes between states.
               "inline-flex items-center justify-center gap-1.5 rounded-full border px-2.5 text-console-meta cursor-pointer",
-              touch ? "h-11 min-w-11 -my-1.5" : showTime ? "h-8 min-w-8 px-1.5" : "h-8",
+              touch ? "h-11 min-w-11 -my-1.5" : showTime ? "h-8 min-w-8 px-1.5 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:min-w-11" : "h-8 [@media(pointer:coarse)]:h-11",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
               quiet ? "border-transparent text-muted-2 hover:text-primary" : "border-status-orange/50 text-status-orange"
             )}

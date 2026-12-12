@@ -97,7 +97,7 @@ function BriefFacts({ eventId }: { eventId: string }) {
                 <li key={i} className="rounded-control border border-line-soft p-2 text-console-sm" data-fact={f.field} data-uncertain={String(!!f.uncertain)}>
                   <label className="flex items-start gap-2"><input type="checkbox" checked={picked.has(i)} disabled={!EVENT_FIELDS[f.field]} onChange={(e) => setPicked((p) => { const n = new Set(p); if (e.target.checked) n.add(i); else n.delete(i); return n; })} aria-label={`Use ${f.field}`} />
                     <span className="min-w-0 flex-1"><strong className="text-primary">{f.field}</strong> <span className="text-muted-2">({f.confidence} confidence{f.uncertain ? ", UNCERTAIN: the document is unclear or disagrees with itself" : ""})</span>
-                      <input className="mt-1 w-full min-w-0 rounded-control border border-line bg-surface px-2 py-1 text-primary" value={value(i)} onChange={(e) => setEdits((x) => ({ ...x, [i]: e.target.value }))} aria-label={`Value for ${f.field}`} />
+                      <input className="mt-1 w-full min-w-0 rounded-control border border-line bg-background px-2 py-1 text-primary" value={value(i)} onChange={(e) => setEdits((x) => ({ ...x, [i]: e.target.value }))} aria-label={`Value for ${f.field}`} />
                       <span className="mt-1 block text-console-meta text-muted-2 [overflow-wrap:anywhere]">From the text (characters {f.start}–{f.end}): “{f.quote}”</span>
                       {!EVENT_FIELDS[f.field] && <span className="block text-console-meta text-muted-2">Kept for review only: this isn&apos;t an event detail, so it is not written from here.</span>}
                     </span></label>

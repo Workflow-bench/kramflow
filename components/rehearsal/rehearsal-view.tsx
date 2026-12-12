@@ -203,9 +203,10 @@ export function RehearsalView({ eventId, sessions, onExit }: { eventId: string; 
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
           <FlaskConical className="h-4.5 w-4.5 shrink-0 text-status-orange" strokeWidth={2.5} aria-hidden="true" />
-          <span className="text-console-sm font-semibold uppercase tracking-wide text-status-orange shrink-0">
+          {/* F09: the safety label is this page's heading (no visual change). */}
+          <h1 className="text-console-sm font-semibold uppercase tracking-wide text-status-orange shrink-0">
             Rehearsal · Not live
-          </span>
+          </h1>
           {sessions[0]?.eventName && <span data-rehearsal-event className="truncate text-console-sm text-primary">{sessions[0].eventName}</span>}
           <span className="hidden sm:inline text-console-meta text-primary/85">
             Nothing here reaches a real display, share link, or the real Operator Console.
@@ -464,7 +465,7 @@ export function RehearsalView({ eventId, sessions, onExit }: { eventId: string; 
                       onClick={() => setAlertSeverity(sev)}
                       aria-pressed={alertSeverity === sev}
                       className={cn(
-                        "h-9 px-3 rounded-control text-console-meta font-medium uppercase tracking-wide border",
+                        "h-9 px-3 rounded-control text-console-meta font-medium uppercase tracking-wide border [@media(pointer:coarse)]:h-11",
                         alertSeverity === sev ? "border-accent text-primary bg-card-hover" : "border-line text-muted-2"
                       )}
                     >

@@ -595,7 +595,7 @@ export function ProgramForm({
                   setFieldConflicts((list) => list.filter((x) => x.field !== c.field));
                 };
                 return (
-                  <li key={c.field} className="rounded-control border border-line bg-surface px-3 py-2">
+                  <li key={c.field} className="rounded-control border border-line bg-background px-3 py-2">
                     <p className="text-console-label text-muted">{labelFor(key)}</p>
                     <p>Yours: <span className="text-primary">{show(c.yours)}</span></p>
                     <p>Theirs: <span className="text-primary">{show(c.theirs)}</span></p>

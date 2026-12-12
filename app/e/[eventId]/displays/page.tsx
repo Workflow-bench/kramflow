@@ -179,7 +179,8 @@ export default function DisplayManagerPage() {
 
   async function takeScreenshot(display: DisplayInstance) {
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getDisplayMedia) {
-      window.alert("Screen capture isn't supported in this browser. Use the Preview button instead.");
+      // F10: the shared, announced toast instead of a blocking native alert; same message and the same recovery (Preview).
+      toast.error("Screen capture isn't supported in this browser. Use the Preview button instead.");
       return;
     }
     try {

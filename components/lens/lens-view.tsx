@@ -1,5 +1,6 @@
 "use client";
 
+import { LoadingState } from "@/components/ui/loading-state";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -96,7 +97,7 @@ export function LensView({ eventId, initialDept }: { eventId: string; initialDep
   if (held.refused) return <p className="p-6 text-console-sm text-status-red [overflow-wrap:anywhere]" role="alert">You can no longer see this view. What was loaded has been removed. <button type="button" className="underline cursor-pointer" onClick={() => void read()}>Try again</button></p>;
   if (!chrome) {
     if (held.failed !== null) return <p className="p-6 text-console-sm text-status-red [overflow-wrap:anywhere]" role="alert">Couldn&apos;t load this view. That is not &ldquo;nothing to show&rdquo;. <button type="button" className="underline cursor-pointer" onClick={() => void read()}>Try again</button></p>;
-    return <p className="p-6 text-console-sm text-muted" role="status">Loading…</p>;
+    return <LoadingState />;
   }
   const r = current;
   const selectedLabel = chrome.departments.find((d) => d.id === selectedDept)?.label ?? "this department";
@@ -114,7 +115,7 @@ export function LensView({ eventId, initialDept }: { eventId: string; initialDep
       </div>
       {chrome.shows.length > 1 && (
         <label className="mt-3 flex max-w-xs flex-col gap-1 text-console-sm text-primary">Show
-          <select className="min-h-10 rounded-control border border-line bg-surface px-2" value={pickedShow} onChange={(e) => { setShowId(e.target.value); setReview(null); }}>{chrome.shows.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}</select>
+          <select className="min-h-10 rounded-control border border-line bg-raised px-2" value={pickedShow} onChange={(e) => { setShowId(e.target.value); setReview(null); }}>{chrome.shows.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}</select>
         </label>
       )}
       <div id="lens-panel" role="tabpanel" aria-labelledby={tabDomId(selectedDept)} aria-busy={!r} data-lens-panel>
@@ -157,7 +158,7 @@ export function LensView({ eventId, initialDept }: { eventId: string; initialDep
                       <h2 className="min-w-0 text-console-md text-primary [overflow-wrap:anywhere]">{row.title}</h2>
                       {isLive && <span className="text-console-label uppercase text-status-green">Live now</span>}
                       {cursor?.id === row.id && <span className="text-console-label uppercase text-accent">Reviewing</span>}
-                      <button type="button" className="ml-auto text-console-meta underline cursor-pointer text-muted" onClick={() => setReview({ id: row.id, title: row.title })}>Review from here</button>
+                      <button type="button" className="ml-auto inline-flex items-center min-h-6 [@media(pointer:coarse)]:min-h-11 text-console-meta underline cursor-pointer text-muted" onClick={() => setReview({ id: row.id, title: row.title })}>Review from here</button>
                     </div>
                     {row.flags.map((f) => <p key={f} className="text-console-sm text-status-orange [overflow-wrap:anywhere]">{f}</p>)}
                     {row.items.length > 0 && <dl className="mt-1 grid grid-cols-[minmax(0,1fr)] gap-x-3 gap-y-0.5 text-console-sm sm:grid-cols-[minmax(0,8rem)_minmax(0,1fr)] sm:gap-y-1">{row.items.map((it) => <div key={it.label} className="contents"><dt className="mt-1 text-muted-2 [overflow-wrap:anywhere] sm:mt-0">{it.label}</dt><dd className="text-primary [overflow-wrap:anywhere]">{it.text}</dd></div>)}</dl>}

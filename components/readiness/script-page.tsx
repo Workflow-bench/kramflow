@@ -88,7 +88,7 @@ function ScriptPageInner({ eventId, userId }: { eventId: string; userId: string 
           <p className="text-console-meta text-muted-2 max-w-[60ch]">The same cues as the plan, with the same instructions, as a document. Edit a cue in Plan and it changes here: there is no separate copy to fall behind.</p>
           <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
             <Button variant="secondary" aria-pressed={layout === "side"} onClick={() => switchLayout(layout === "side" ? "stacked" : "side")}>{layout === "side" ? "Stacked layout" : "Side-by-side layout"}</Button>
-            <label className="flex w-full sm:w-auto flex-wrap items-center gap-x-1 gap-y-0.5 text-console-meta text-muted-2">Reading rate<input aria-label="Reading rate in words per minute" type="number" min={60} max={260} value={wpm} onChange={(e) => setWpm(Number(e.target.value) || DEFAULT_WPM)} className="w-16 rounded-control border border-line bg-surface px-1 text-console-sm" />wpm</label>
+            <label className="flex w-full sm:w-auto flex-wrap items-center gap-x-1 gap-y-0.5 text-console-meta text-muted-2">Reading rate<input aria-label="Reading rate in words per minute" type="number" min={60} max={260} value={wpm} onChange={(e) => setWpm(Number(e.target.value) || DEFAULT_WPM)} className="w-16 rounded-control border border-line bg-background px-1 text-console-sm" />wpm</label>
             <Button variant="secondary" onClick={() => window.print()}><Printer className="h-4 w-4" strokeWidth={2} /> Print</Button>
             <LinkButton href={`/e/${eventId}/operator/cue-sheet`} variant="ghost">Edit in Plan</LinkButton>
           </div>

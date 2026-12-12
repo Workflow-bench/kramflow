@@ -130,7 +130,7 @@ export function MutationNotices({ hideKeys = [] }: { hideKeys?: string[] }) {
   return (
     <div data-mutation-notices aria-label="Changes waiting for an answer" className="mx-4 sm:mx-6 mt-3 flex flex-col gap-2">
       {attempts.map((a) => (
-        <div key={a.id} className="rounded-panel border border-line bg-surface px-4 py-3">
+        <div key={a.id} className="rounded-panel border border-line bg-background px-4 py-3">
           <AttemptStatus attempt={a} />
           {a.detail && <p className="mt-1 text-console-meta text-muted-2">Reason entered: {a.detail}</p>}
         </div>
@@ -145,7 +145,7 @@ export function AttemptsFor({ prefix }: { prefix: string }) {
   if (attempts.length === 0) return null;
   return (
     <div data-dialog-attempts className="flex flex-col gap-2">
-      {attempts.map((a) => <div key={a.id} className="rounded-panel border border-line bg-surface px-3 py-2"><AttemptStatus attempt={a} /></div>)}
+      {attempts.map((a) => <div key={a.id} className="rounded-panel border border-line bg-background px-3 py-2"><AttemptStatus attempt={a} /></div>)}
     </div>
   );
 }

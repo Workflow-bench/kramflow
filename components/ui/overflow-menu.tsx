@@ -7,6 +7,7 @@ import { Button } from "./button";
 import { cn } from "@/lib/utils";
 import { useDismissOnOutsideOrEscape } from "@/lib/use-dismiss-on-outside-or-escape";
 import { useMenuKeyboard } from "@/lib/use-menu-keyboard";
+import { usePopupPlacement } from "@/lib/nav/use-popup-placement";
 
 export interface OverflowMenuItem {
   label: string;
@@ -70,6 +71,11 @@ export function OverflowMenu({
     if (reason === "escape") triggerRef.current?.focus();
   });
   useMenuKeyboard({ open, menuRef, triggerRef, onClose: close, initialFocus });
+  // F05 (whole-app audit): the same collision-aware placement Popover uses — kept inside the viewport, flipped above the
+  // trigger when there is more room there, and capped in height with internal scrolling, so every item stays reachable
+  // in a short window (the 13-item Import / export menu ran 130px past a 1024×600 window). The hook preserves the menu's own
+  // scroll position across re-placement, and focusing an item (Arrow/Home/End) scrolls it into view inside the menu.
+  usePopupPlacement(open, rootRef, menuRef);
 
   return (
     <div ref={rootRef} className="relative">
@@ -105,7 +111,7 @@ export function OverflowMenu({
           aria-label={label}
           className={cn(
             // Solid surface (AD03): menus float over operational content.
-            "absolute right-0 z-30 mt-1.5 min-w-[11rem] rounded-panel bg-card border border-line shadow-float py-1",
+            "absolute top-full right-0 z-30 mt-1.5 min-w-[11rem] overscroll-contain rounded-panel bg-card border border-line shadow-float py-1",
             "motion-safe:animate-rise"
           )}
         >

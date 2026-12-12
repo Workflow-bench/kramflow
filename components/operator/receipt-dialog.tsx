@@ -31,10 +31,10 @@ export function ReceiptDialog({ eventId, displays, open, onClose }: { eventId: s
       <div className="flex flex-col gap-3" data-receipt>
         <div className="flex flex-wrap gap-3">
           <label className="flex flex-col gap-1 text-console-sm text-primary">Screen
-            <select className="min-h-10 rounded-control border border-line bg-surface px-2" value={displayId} onChange={(e) => setDisplayId(e.target.value)}><option value="">Choose…</option>{displays.map((d) => <option key={d.id} value={d.id}>{d.name}{d.room ? ` · ${d.room}` : ""}</option>)}</select>
+            <select className="min-h-10 rounded-control border border-line bg-raised px-2" value={displayId} onChange={(e) => setDisplayId(e.target.value)}><option value="">Choose…</option>{displays.map((d) => <option key={d.id} value={d.id}>{d.name}{d.room ? ` · ${d.room}` : ""}</option>)}</select>
           </label>
           <label className="flex flex-col gap-1 text-console-sm text-primary">Its link is
-            <select className="min-h-10 rounded-control border border-line bg-surface px-2" value={audience} onChange={(e) => setAudience(e.target.value as "public" | "backstage")}><option value="public">Public</option><option value="backstage">Backstage</option></select>
+            <select className="min-h-10 rounded-control border border-line bg-raised px-2" value={audience} onChange={(e) => setAudience(e.target.value as "public" | "backstage")}><option value="public">Public</option><option value="backstage">Backstage</option></select>
           </label>
         </div>
         {load.s === "loading" && <p className="text-console-sm text-muted" role="status">Checking…</p>}

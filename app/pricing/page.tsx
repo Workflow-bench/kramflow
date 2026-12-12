@@ -31,7 +31,7 @@ export default function PricingPage() {
       <LiquidBackdrop opacity={0.18} />
 
       <header className="relative z-10 mx-auto flex w-full max-w-[1200px] items-center justify-between px-6 py-6 sm:px-10">
-        <SiteTextLink href="/" className="h-auto px-0 text-primary hover:text-primary">
+        <SiteTextLink href="/" className="h-auto min-h-11 px-0 text-primary hover:text-primary">
           <Wordmark />
         </SiteTextLink>
         <div className="flex items-center gap-3">

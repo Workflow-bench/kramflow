@@ -1,5 +1,6 @@
 "use client";
 
+import { LoadingState } from "@/components/ui/loading-state";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { ChevronLeft } from "lucide-react";
 import { EventShellHeader } from "@/components/operator/event-shell-header";
@@ -172,7 +173,7 @@ export default function IssuedVersionsPage() {
 
         <AcknowledgementPanel eventId={eventId} refreshKey={attempt.listVersion} />
 
-        {load.state === "loading" && <p className="text-console-sm text-muted" aria-busy="true">Loading issued versions…</p>}
+        {load.state === "loading" && <LoadingState title="Loading issued versions…" />}
         {load.state === "error" && (
           <EmptyState
             title="Couldn't load the issued versions"

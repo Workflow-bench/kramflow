@@ -58,7 +58,7 @@ export function CopyDialog({ eventId, request, shows, defaultShowId, onClose, on
         </fieldset>
         {mode !== "delete" && <label className="flex flex-col gap-1 text-console-sm text-primary">
           {mode === "move" ? "Move into" : "Copy into"}
-          <select className="min-h-10 rounded-control border border-line bg-surface px-2 text-console-sm" value={target} onChange={(e) => { setTarget(e.target.value); setStep({ s: "choose" }); }} disabled={step.s === "copying" || step.s === "done"}>
+          <select className="min-h-10 rounded-control border border-line bg-raised px-2 text-console-sm" value={target} onChange={(e) => { setTarget(e.target.value); setStep({ s: "choose" }); }} disabled={step.s === "copying" || step.s === "done"}>
             {shows.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
           </select>
         </label>}

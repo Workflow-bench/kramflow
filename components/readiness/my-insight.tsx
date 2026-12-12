@@ -46,7 +46,7 @@ export function MyInsight({ eventId, calls, appearances, nowMs, changed }: { eve
       </section>
       <section aria-label="Your next minutes" className="min-w-0 rounded-panel border border-line-soft px-4 py-3" data-horizon>
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className={`text-console-label uppercase tracking-wide text-muted-2 ${WRAP}`}>Your next {h.windowMinutes} minutes</h2>
-          <label className="flex items-center gap-2 text-console-meta text-muted-2">Look ahead<select aria-label="Look ahead" className="min-h-9 rounded-control border border-line bg-surface px-2" value={span} onChange={(e) => setSpan(Number(e.target.value))}>{HORIZON_CHOICES.map((n) => <option key={n} value={n}>{n} min</option>)}</select></label></div>
+          <label className="flex items-center gap-2 text-console-meta text-muted-2">Look ahead<select aria-label="Look ahead" className="min-h-9 rounded-control border border-line bg-raised px-2" value={span} onChange={(e) => setSpan(Number(e.target.value))}>{HORIZON_CHOICES.map((n) => <option key={n} value={n}>{n} min</option>)}</select></label></div>
         {h.empty && <p className={`text-console-sm text-muted ${WRAP}`}>{h.empty}</p>}
         {h.overdue.length > 0 && <ul className="mt-1 text-console-sm text-status-orange">{h.overdue.map((i, k) => <li key={k} className={WRAP}>Past due: {i.title}</li>)}</ul>}
         {h.upcoming.length > 0 && <ul className="mt-1 text-console-sm text-muted">{h.upcoming.map((i, k) => <li key={k} className={WRAP}>{i.at ? new Date(i.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "Now"} · {i.title}</li>)}</ul>}

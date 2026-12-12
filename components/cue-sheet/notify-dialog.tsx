@@ -48,7 +48,7 @@ export function NotifyDialog({ eventId, cueIds, label, sessions = [], onClose }:
         <label className="flex flex-col gap-1 text-console-sm text-primary">Subject<Input value={title} maxLength={120} onChange={(e) => { setTitle(e.target.value); setStep({ s: "compose" }); }} /></label>
         <label className="flex flex-col gap-1 text-console-sm text-primary">Message (optional)<Textarea rows={2} maxLength={600} value={body} onChange={(e) => setBody(e.target.value)} /></label>
         <label className="flex flex-col gap-1 text-console-sm text-primary">Priority
-          <select className="min-h-10 rounded-control border border-line bg-surface px-2 text-console-sm" value={priority} onChange={(e) => { setPriority(e.target.value as typeof priority); setStep({ s: "compose" }); }}>
+          <select className="min-h-10 rounded-control border border-line bg-raised px-2 text-console-sm" value={priority} onChange={(e) => { setPriority(e.target.value as typeof priority); setStep({ s: "compose" }); }}>
             <option value="low">Low</option><option value="normal">Normal (held during their quiet hours)</option><option value="urgent">Urgent (ignores quiet hours)</option>
           </select>
         </label>
