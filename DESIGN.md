@@ -563,6 +563,7 @@ two tables or substitute one vocabulary for the other.
 canonical Operational Product primitive across its meaningful states. Not
 gated behind auth (synthetic data only), not linked from product
 navigation. A new component or variant should be added there before, or
-as part of, being used in a product surface. The Brand system
+as part of, being used in a product surface. Section navigation (Settings)
+is documented in `docs/SECTION_NAVIGATION.md`. The Brand system
 (`components/site/`) has no equivalent catalog yet — flagged, not built
 here.

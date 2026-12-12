@@ -25,6 +25,10 @@ export async function guardAi(userId: string, feature: string): Promise<NextResp
     return NextResponse.json({ ok: false, error: "AI features aren't set up on this server." }, { status: 503 });
   }
   const limit = await reserveAttempt(`ai:${feature}`, userId, POLICY, DECAY_MS);
+  // The limiter is the only cap on model spend: if its store cannot answer, no model call is made (release candidate).
+  if (limit.unavailable) {
+    return NextResponse.json({ ok: false, error: "AI is briefly unavailable. Nothing was sent. Try again in a moment." }, { status: 503, headers: { "Retry-After": "30" } });
+  }
   if (!limit.allowed) {
     return NextResponse.json(
       { ok: false, error: `Too many AI requests. Try again in ${limit.retryAfterSeconds}s.` },

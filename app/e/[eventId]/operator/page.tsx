@@ -14,8 +14,11 @@ import { useOperatorColumnLayout } from "@/lib/use-operator-column-layout";
 import { ProgramList } from "@/components/operator/program-list";
 import { SessionPopover } from "@/components/operator/session-popover";
 import { EventShellHeader } from "@/components/operator/event-shell-header";
-import { LiveDetailsPanel, LiveNotes } from "@/components/operator/live-details-panel";
+import { LiveDetailsPanel, LiveNotes, LiveRunPosition } from "@/components/operator/live-details-panel";
 import { ControlsPanel, ControlsSecondaryTools } from "@/components/operator/controls-panel";
+import { MessagesPanel } from "@/components/operator/messages-panel";
+import { MessageDraftsProvider } from "@/lib/message-drafts";
+import { ClockHealth } from "@/components/operator/clock-health";
 import { OperatorColumns } from "@/components/operator/operator-columns";
 import { OperatorLayoutMenu } from "@/components/operator/operator-layout-menu";
 import { ProgressFooter } from "@/components/ui/progress-footer";
@@ -70,22 +73,35 @@ export default function OperatorPage() {
   }, [lastAction]);
 
   return (
+    // Owns unsent Messages drafts above every responsive branch below;
+    // keyed by event so drafts never carry over to another event.
+    <MessageDraftsProvider key={eventId}>
     <main className="min-h-screen xl:h-screen xl:overflow-hidden bg-background flex flex-col">
       <EventShellHeader
-        title="Operator Console"
-        titleMobile="Console"
+        title="Run"
         connectionStatus={connectionStatus}
         badges={
-          operatorCount > 1 && (
-            <span title={`Connected: ${operators.map((o) => o.name).join(", ")}`} className="shrink-0">
-              <Badge tone="orange" className="gap-1.5">
+          <>
+          {operatorCount > 1 && (
+            // The count is of live CONNECTIONS (one per open console tab or device), not of people: the presence channel is keyed per
+            // browser instance, and one person can hold several. The names below are the display name each connection reported.
+            <span
+              title={`${operatorCount} connections to this console (open tabs or devices; one person can have more than one). Reported as: ${operators.map((o) => o.name).join(", ")}`}
+              className="shrink-0"
+              data-presence-count={operatorCount}
+            >
+              <Badge tone="orange" className="gap-1.5 whitespace-nowrap">
                 <Users className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-                {operatorCount} operators
+                {operatorCount} connections
               </Badge>
             </span>
-          )
+          )}
+          </>
         }
         sessionContext={<SessionPopover />}
+        // KF-003: the shell clock doubles as the clock-sync disclosure on Run,
+        // so the health control costs no extra header width.
+        clockSlot={<ClockHealth showTime />}
         actions={[
           // Rehearsal Mode deliberately lives here, next to Lock, rather
           // than as a nav destination — it's an operating mode for the
@@ -99,12 +115,11 @@ export default function OperatorPage() {
             href={`/e/${eventId}/rehearsal`}
             variant="warning"
             size="sm"
-            className="rounded-full"
-            aria-label="Rehearsal Mode"
-            title="Rehearsal Mode: practice the sequence without touching the real live show"
+            aria-label="Open rehearsal"
+            title="Open rehearsal: practise the sequence in a separate workspace that never touches the real live show"
           >
             <FlaskConical className="h-3.5 w-3.5" strokeWidth={2} />
-            <span className="hidden lg:inline">Rehearsal Mode</span>
+            <span>Rehearse</span>
           </LinkButton>,
           // Column widths only mean anything once the resizable desktop
           // grid is actually on screen — tablet/mobile have their own
@@ -162,6 +177,7 @@ export default function OperatorPage() {
         </footer>
       )}
     </main>
+    </MessageDraftsProvider>
   );
 }
 
@@ -190,6 +206,10 @@ function OperatorGrid({
   isTabletLayout: boolean;
   columnLayout: ReturnType<typeof useOperatorColumnLayout>;
 }) {
+  // Short laptop/tablet windows (1024x600, 1200x750): the single 380px right pane stacked Live Now ABOVE the controls, which put
+  // Take Control, Next and Previous/Hold at 619, 713 and 769px at 1024x600 (live audit NAV-05). Below this height the same panes sit
+  // side by side instead (see the short-tablet branch below), so the command group starts at the top of its own column.
+  const isShortWindow = useMediaQuery("(max-height: 780px)");
   const program = (
     <div className="min-w-0 xl:min-h-0 xl:overflow-y-auto px-4 sm:px-6 xl:px-12 py-6 xl:py-8">
       <div className="flex items-center justify-between gap-4">
@@ -241,6 +261,37 @@ function OperatorGrid({
     return <OperatorColumns program={program} liveNow={liveDetails} controls={controls} layout={columnLayout} />;
   }
 
+  if (isTabletLayout && isShortWindow) {
+    // Layout only: the same panels, no information removed, no target shrunk, no overlay. Program | Live Now (+ position and notes) |
+    // Controls (+ secondary tools), each starting at the top of the work area, so the critical group (authority / Take Control,
+    // Next, Previous / Hold) is not pushed down by the timer and corrections that used to sit above it. Ordinary page scroll, like
+    // the stacked tablet layout; the columns are fixed, not the resizable desktop grid.
+    return (
+      <div className="flex-1 grid grid-cols-[minmax(0,1fr)_minmax(15rem,16rem)_minmax(22rem,25rem)]" data-run-layout="short-tablet">
+        {program}
+        <div className="border-l border-line-soft flex min-w-0 flex-col">
+          <div className="px-4 pt-5 pb-4">
+            <LiveDetailsPanel session={session} compact />
+          </div>
+          <div className="border-t border-line-soft px-4 py-5">
+            <LiveRunPosition session={session} />
+          </div>
+          <div className="border-t border-line-soft px-4 py-5">
+            <LiveNotes session={session} />
+          </div>
+        </div>
+        <div className="border-l border-line-soft flex min-w-0 flex-col">
+          <div className="px-4 pt-3 pb-4">
+            <ControlsPanel session={session} broadcastAction={broadcastAction} hideSecondaryTools />
+          </div>
+          <div className="border-t border-line-soft px-4 py-5">
+            <ControlsSecondaryTools session={session} />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (isTabletLayout) {
     // Master-detail, not a stacking-order compromise: Program stays
     // visible in its own column the whole time an operator is on this
@@ -267,11 +318,28 @@ function OperatorGrid({
     // brief's priority order rather than re-deriving it — see the Phase 5
     // report's Known issues.
     return (
+      // F01 (2026-10 review): at 1200x750 Next started at y1001 because
+      // Notes and Next/On deck sat between the timer and the transport.
+      // Compact order: current cue -> timer -> authority/transport ->
+      // next/on deck -> notes. Secondary tools stay in Controls below.
       <div className="flex-1 grid grid-cols-[1fr_380px]">
         {program}
         <div className="border-l border-line-soft flex flex-col">
-          <div className="border-b border-line-soft">{liveDetails}</div>
-          {controls}
+          <div className="px-4 sm:px-6 pt-5 pb-4">
+            <LiveDetailsPanel session={session} compact />
+          </div>
+          <div className="px-4 sm:px-6 pb-2">
+            <ControlsPanel session={session} broadcastAction={broadcastAction} hideSecondaryTools />
+          </div>
+          <div className="border-t border-line-soft px-4 sm:px-6 py-5">
+            <LiveRunPosition session={session} />
+          </div>
+          <div className="border-t border-line-soft px-4 sm:px-6 py-5">
+            <LiveNotes session={session} />
+          </div>
+          <div className="border-t border-line-soft px-4 sm:px-6 py-5">
+            <ControlsSecondaryTools session={session} />
+          </div>
         </div>
       </div>
     );
@@ -297,11 +365,19 @@ function OperatorGrid({
   // regardless of scroll position.
   return (
     <div className="flex-1 flex flex-col">
-      <div className="border-b border-line-soft px-4 sm:px-6 py-5 sm:py-6">
-        <LiveDetailsPanel session={session} hideNotes />
+      <div className="px-4 sm:px-6 pt-4 pb-3">
+        <LiveDetailsPanel session={session} compact />
       </div>
-      <div className="border-b border-line-soft px-4 sm:px-6 py-5 sm:py-6">
+      <div className="border-b border-line-soft px-4 sm:px-6 pb-5">
         <ControlsPanel session={session} broadcastAction={broadcastAction} hideSecondaryTools />
+      </div>
+      <div className="border-b border-line-soft px-4 sm:px-6 py-5">
+        <LiveRunPosition session={session} />
+      </div>
+      {/* R3: Messages + Emergency stay visible by name on phones, not inside
+          the collapsed More Tools below. */}
+      <div className="border-b border-line-soft px-4 sm:px-6 py-5">
+        <MessagesPanel />
       </div>
       {program}
       <div className="border-t border-line-soft px-4 sm:px-6 py-6">
@@ -343,7 +419,7 @@ function MoreTools({ session }: { session: Session }) {
       </button>
       {open && (
         <div id="operator-more-tools" className="mt-6 motion-safe:animate-rise">
-          <ControlsSecondaryTools session={session} />
+          <ControlsSecondaryTools session={session} includeMessages={false} />
         </div>
       )}
     </div>

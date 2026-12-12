@@ -5,24 +5,25 @@ import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { useToast } from "@/components/ui/toast";
 import {
-  FileSpreadsheet,
   FlaskConical,
-  Gauge,
   LayoutGrid,
-  Smartphone,
   Megaphone,
-  MonitorPlay,
-  Settings as SettingsIcon,
   LogOut,
   Calendar,
   Search,
 } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-context";
-import { useEventStore } from "@/lib/store";
+import { getLastActionOutcome, getLastActionStatus, useEventStore } from "@/lib/store";
+import { useControlLock } from "@/lib/use-control-lock";
+import { switchFailureFor } from "@/lib/session-switch";
 import { useSessions } from "@/lib/use-sessions";
+import { pickableSessions, sessionStateSuffix } from "@/lib/session-visibility";
 import { useEventId } from "@/lib/event-context";
 import { DISPLAY_TYPES } from "@/lib/display-engine/types";
 import { DISPLAY_TYPE_META } from "@/lib/display-engine/display-meta";
+import { DESTINATIONS, destinationHref } from "@/lib/nav/destinations";
+import { DESTINATION_ICON } from "@/components/operator/nav-icons";
+import { requestLeave } from "@/lib/nav/leave-guard";
 import { cn } from "@/lib/utils";
 
 interface Command {
@@ -31,6 +32,8 @@ interface Command {
   hint?: string;
   icon: React.ReactNode;
   run: () => void;
+  /** Alternative and legacy names the search also finds ("Console" for Run). Never shown as the command's name. */
+  aliases?: string[];
 }
 
 // Right-sized, not the full "1-2 week" version the design audit estimated:
@@ -49,8 +52,11 @@ export function CommandPalette() {
   const eventId = useEventId();
   const { status, lock } = useAuth();
   const toast = useToast();
-  const { selectSession } = useEventStore();
-  const sessions = useSessions();
+  const { selectSession, state: storeState } = useEventStore();
+  const { iHaveControl } = useControlLock(storeState);
+  const iHaveControlRef = useRef(iHaveControl);
+  useEffect(() => { iHaveControlRef.current = iHaveControl; });
+  const sessions = pickableSessions(useSessions(), [storeState.activeSessionId]);
 
   // Mounted once for the whole (operator) route group (including the PIN
   // screen itself, before AuthProvider knows the answer), so it has to
@@ -98,7 +104,8 @@ export function CommandPalette() {
 
   const commands = useMemo<Command[]>(() => {
     const nav = (path: string) => () => {
-      router.push(path);
+      // A page holding typed text or an unconfirmed save (Settings -> Event Details) asks before it is left; a pristine page leaves at once.
+      if (!requestLeave(() => router.push(path))) router.push(path);
       setOpen(false);
     };
     const routes: Command[] = [
@@ -108,10 +115,22 @@ export function CommandPalette() {
       // list meant abandoning the keyboard for EventIdentity's "All
       // events" link. Same LayoutGrid icon that link already uses.
       { id: "dashboard", label: "All events", icon: <LayoutGrid className="h-4 w-4" strokeWidth={2} />, run: nav("/dashboard") },
-      { id: "console", label: "Console", icon: <Gauge className="h-4 w-4" strokeWidth={2} />, run: nav(`/e/${eventId}/operator`) },
-      { id: "cue-sheet", label: "Cue Sheet", icon: <FileSpreadsheet className="h-4 w-4" strokeWidth={2} />, run: nav(`/e/${eventId}/operator/cue-sheet`) },
-      { id: "displays", label: "Displays", icon: <MonitorPlay className="h-4 w-4" strokeWidth={2} />, run: nav(`/e/${eventId}/displays`) },
-      { id: "settings", label: "Settings", icon: <SettingsIcon className="h-4 w-4" strokeWidth={2} />, run: nav(`/e/${eventId}/settings`) },
+      // Every destination comes from the shared registry (lib/nav/destinations.ts): the canonical name (Run, Plan, …) is the label,
+      // the old names (Console, Cue Sheet) stay searchable as aliases, and nothing the header's More list holds is missing here.
+      ...DESTINATIONS.map((d) => {
+        const Icon = DESTINATION_ICON[d.id];
+        const href = destinationHref(eventId, d);
+        return {
+          id: d.id === "run" ? "console" : d.id === "plan" ? "cue-sheet" : d.id,
+          label: d.label,
+          hint: d.external ? "Opens in a new tab" : d.id === "plan" ? "Cue sheet" : d.id === "run" ? "Console" : undefined,
+          aliases: [...d.aliases, d.description.toLowerCase()],
+          icon: <Icon className="h-4 w-4" strokeWidth={2} />,
+          run: d.external
+            ? () => { window.open(href, "_blank", "noopener,noreferrer"); setOpen(false); }
+            : nav(href),
+        };
+      }),
       // Phase 7g: was a local DISPLAY_COMMAND_ICON map that gave AV and
       // Green Room the same generic Tv icon as General — DISPLAY_TYPE_META
       // (lib/display-engine/display-meta.ts) is the canonical per-type
@@ -128,22 +147,32 @@ export function CommandPalette() {
           run: nav(`${d.route}?eventId=${eventId}`),
         };
       }),
-      { id: "remote", label: "Remote", icon: <Smartphone className="h-4 w-4" strokeWidth={2} />, run: nav(`/e/${eventId}/remote`) },
-      { id: "broadcast", label: "Broadcast Center", icon: <Megaphone className="h-4 w-4" strokeWidth={2} />, run: nav(`/e/${eventId}/broadcast`) },
-      { id: "rehearsal", label: "Rehearsal Mode", icon: <FlaskConical className="h-4 w-4" strokeWidth={2} />, run: nav(`/e/${eventId}/rehearsal`) },
+      { id: "broadcast", label: "Broadcast Center", aliases: ["displays", "broadcast"], icon: <Megaphone className="h-4 w-4" strokeWidth={2} />, run: nav(`/e/${eventId}/broadcast`) },
+      { id: "rehearsal", label: "Open rehearsal", aliases: ["rehearsal mode", "practice", "rehearse"], icon: <FlaskConical className="h-4 w-4" strokeWidth={2} />, run: nav(`/e/${eventId}/rehearsal`) },
     ];
     const sessionCommands: Command[] = sessions.map((s) => ({
       id: `session-${s.id}`,
-      label: `Switch to ${s.dayLabel} • ${s.sessionLabel}`,
+      label: `Switch to ${s.dayLabel} • ${s.sessionLabel}${sessionStateSuffix(s)}`,
       hint: "Session",
       icon: <Calendar className="h-4 w-4" strokeWidth={2} />,
+      // PR #71 reconciliation: selectSession needs this tab to hold control. The palette used to send it blindly and the refusal was
+      // only logged. Now it says why nothing changed and points to the session picker, which can take control first.
       run: () => {
-        selectSession(s.id);
         setOpen(false);
+        if (!iHaveControlRef.current) {
+          toast.error("Not switched. Changing the live session needs control of the show. Use the Active session picker on Run to take control and switch.");
+          return;
+        }
+        void selectSession(s.id).then((ok) => {
+          if (ok) return;
+          const outcome = getLastActionOutcome(eventId) as { kind?: string; code?: string; message?: string } | null;
+          const { failure, text } = switchFailureFor({ status: getLastActionStatus(eventId), localRefusal: outcome?.kind === "rejected" && outcome.code === "degraded" ? outcome.message ?? null : null, code: outcome?.code ?? null });
+          (failure.kind === "uncertain" ? toast.info : toast.error)(text);
+        });
       },
     }));
     const utilityCommands: Command[] = [
-      { id: "lock", label: "Log out", hint: "Sign out of this account", icon: <LogOut className="h-4 w-4" strokeWidth={2} />, run: () => { setOpen(false); void lock().then((ok) => { if (!ok) toast.error("Couldn't log out. Try again."); }); } },
+      { id: "lock", label: "Log out", hint: "Sign out of this browser session", icon: <LogOut className="h-4 w-4" strokeWidth={2} />, run: () => { setOpen(false); void lock().then((ok) => { if (!ok) toast.error("Couldn't confirm the log-out. This browser may still be signed in. Try again."); }); } },
     ];
     return [...routes, ...sessionCommands, ...utilityCommands];
   }, [sessions, router, selectSession, lock, eventId, toast]);
@@ -151,7 +180,7 @@ export function CommandPalette() {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return commands;
-    return commands.filter((c) => c.label.toLowerCase().includes(q));
+    return commands.filter((c) => c.label.toLowerCase().includes(q) || (c.aliases ?? []).some((a) => a.includes(q)));
   }, [commands, query]);
 
   const [trackedQuery, setTrackedQuery] = useState(query);

@@ -48,6 +48,12 @@ describe("guardAi", () => {
     expect(res?.status).toBe(429);
     expect(res?.headers.get("Retry-After")).toBe("42");
   });
+  it("refuses (503) and makes no model call when the limiter store cannot answer", async () => {
+    reserveAttempt.mockResolvedValue({ allowed: true, retryAfterSeconds: 0, unavailable: true });
+    const res = await guardAi("u1", "alert-draft");
+    expect(res?.status).toBe(503);
+    expect(await res?.json()).toMatchObject({ ok: false });
+  });
 });
 
 describe("aiErrorResponse", () => {

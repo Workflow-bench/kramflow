@@ -38,7 +38,7 @@ export function ColorTagPicker({
         aria-checked={value === null}
         onClick={() => onChange(null)}
         className={cn(
-          "flex items-center gap-1.5 rounded-chip border px-2.5 py-1.5 text-console-meta cursor-pointer",
+          "flex items-center gap-1.5 rounded-chip border px-2.5 py-1.5 text-console-meta cursor-pointer [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 [@media(pointer:coarse)]:justify-center",
           "transition-[background-color,border-color,color] duration-[110ms] ease-out",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-background",
           value === null
@@ -58,7 +58,7 @@ export function ColorTagPicker({
           aria-checked={value === tag.value}
           onClick={() => onChange(tag.value)}
           className={cn(
-            "flex items-center gap-1.5 rounded-chip border px-2.5 py-1.5 text-console-meta cursor-pointer",
+            "flex items-center gap-1.5 rounded-chip border px-2.5 py-1.5 text-console-meta cursor-pointer [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 [@media(pointer:coarse)]:justify-center",
             "transition-[background-color,border-color,color] duration-[110ms] ease-out",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-background",
             value === tag.value

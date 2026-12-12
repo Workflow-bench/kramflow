@@ -1,5 +1,6 @@
 import "server-only";
 import { ZONE_TEMPLATES, WIDGET_TYPES, type DisplayProfileInput } from "@/lib/display-engine/types";
+import { normalizeFormat } from "@/lib/display-engine/format";
 
 // Shared by both display-profiles route files (list/create and
 // get/update/delete) — a Next.js route.ts file may only export the HTTP
@@ -16,6 +17,7 @@ export function mapProfileRow(row: Record<string, unknown>) {
     viewingDistance: row.viewing_distance,
     accentColor: row.accent_color,
     customText: row.custom_text,
+    format: normalizeFormat(row.format),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -54,6 +56,6 @@ export function validateProfileInput(
 
   return {
     ok: true,
-    input: { name, template: templateDef.id, zones, viewingDistance, accentColor, customText },
+    input: { name, template: templateDef.id, zones, viewingDistance, accentColor, customText, format: normalizeFormat(body.format) },
   };
 }

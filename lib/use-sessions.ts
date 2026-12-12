@@ -2,7 +2,6 @@
 
 import { useMemo, useSyncExternalStore } from "react";
 import type { Session } from "./types";
-import { fetchSessions } from "./data/sessions";
 import { supabaseBrowser } from "./supabase/client";
 import { useEventId } from "./event-context";
 
@@ -28,7 +27,11 @@ interface SessionsInstance {
   // — see the 2026-09-01 UI/UX audit's P1 finding #2, "false 'No sessions
   // yet' state while loading").
   hasLoadedOnce: boolean;
+  /** Why the last background refresh failed, while the last good plan stays shown. null = the last refresh worked. */
+  refreshError: string | null;
   listeners: Set<() => void>;
+  /** A refetch was requested while one was running: run once more when it ends, so a change is never missed. */
+  again: boolean;
 }
 
 const instances = new Map<string, SessionsInstance>();
@@ -43,7 +46,9 @@ function getInstance(eventId: string): SessionsInstance {
       initialized: false,
       hydrating: false,
       hasLoadedOnce: false,
+      refreshError: null,
       listeners: new Set(),
+      again: false,
     };
     instances.set(eventId, inst);
   }
@@ -54,17 +59,33 @@ function notify(inst: SessionsInstance) {
   for (const listener of inst.listeners) listener();
 }
 
-async function hydrate(inst: SessionsInstance) {
-  if (inst.hydrating) return;
+// The plan is read from the server, which scopes it to the signed-in member's role (inventory KF-287). The browser
+// no longer queries the tables directly, so presenter contacts are never part of a viewer's data. Realtime below
+// only says "something changed"; its payload is not used.
+async function hydrate(inst: SessionsInstance): Promise<void> {
+  if (inst.hydrating) {
+    inst.again = true;
+    return;
+  }
   inst.hydrating = true;
   try {
-    inst.cachedSessions = await fetchSessions(supabaseBrowser(), inst.eventId);
+    const res = await fetch(`/api/events/${encodeURIComponent(inst.eventId)}/plan`, { cache: "no-store" });
+    const data = (await res.json().catch(() => null)) as { ok?: boolean; sessions?: Session[] } | null;
+    if (!res.ok || !data || data.ok !== true || !Array.isArray(data.sessions)) throw new Error(`plan read failed (${res.status})`);
+    inst.cachedSessions = data.sessions;
+    inst.refreshError = null;
   } catch (err) {
+    // The plan already on screen is kept (KF-255): a failed refresh only sets a note, it never empties the list.
     console.error("[use-sessions] fetch failed:", err);
+    inst.refreshError = "Couldn't refresh the plan. Showing the last version this screen received.";
   } finally {
     inst.hydrating = false;
     inst.hasLoadedOnce = true;
     notify(inst);
+  }
+  if (inst.again) {
+    inst.again = false;
+    await hydrate(inst);
   }
 }
 
@@ -144,4 +165,19 @@ export function useSessionsLoading(): boolean {
   );
   const getSnapshotFn = useMemo(() => () => !inst.hasLoadedOnce, [inst]);
   return useSyncExternalStore(subscribeFn, getSnapshotFn, () => true);
+}
+
+/** KF-255: a note when the plan could not be refreshed. The list on screen is the last one received, never an empty one. */
+export function useSessionsRefreshError(): string | null {
+  const eventId = useEventId();
+  const inst = getInstance(eventId);
+  const subscribeFn = useMemo(
+    () => (callback: () => void) => {
+      ensureBrowserListeners(inst);
+      inst.listeners.add(callback);
+      return () => inst.listeners.delete(callback);
+    },
+    [inst]
+  );
+  return useSyncExternalStore(subscribeFn, () => inst.refreshError, () => null);
 }

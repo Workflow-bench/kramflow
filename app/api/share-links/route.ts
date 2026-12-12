@@ -32,7 +32,7 @@ export async function GET(request: Request) {
 
 // POST — generate a new share link for one event. Body: { eventId, expiresInDays?, label? }.
 export async function POST(request: Request) {
-  let body: { eventId?: unknown; expiresInDays?: unknown; label?: unknown } = {};
+  let body: { eventId?: unknown; expiresInDays?: unknown; label?: unknown; audience?: unknown } = {};
   try {
     body = await request.json();
   } catch {
@@ -46,6 +46,10 @@ export async function POST(request: Request) {
     ? (body.expiresInDays as (typeof ALLOWED_EXPIRY_DAYS)[number])
     : DEFAULT_EXPIRY_DAYS;
   const label = typeof body.label === "string" && body.label.trim() ? body.label.trim().slice(0, 80) : null;
+
+  // Only an explicit "backstage" widens what the link may show (presenter contacts, green-room screen only). Anything
+  // else is a public link: the stored row simply has no audience, which every reader treats as public.
+  const backstage = body.audience === "backstage";
 
   const expiresAt = new Date(Date.now() + expiresInDays * 24 * 60 * 60 * 1000).toISOString();
 
@@ -66,11 +70,16 @@ export async function POST(request: Request) {
         event_id: auth.eventId,
         created_by: auth.userId,
         expires_at: expiresAt,
+        ...(backstage ? { audience: "backstage" } : {}),
       })
       .select("*")
       .single();
 
     if (!error) return NextResponse.json({ ok: true, link: data });
+    if (backstage && (error.code === "42703" || error.code === "PGRST204")) {
+      // The audience column does not exist yet (prepared migration not applied): refuse rather than silently make a public link.
+      return NextResponse.json({ ok: false, error: "Backstage links aren't switched on for this database yet. A normal link was NOT created." }, { status: 501 });
+    }
     if (error.code !== "23505") {
       console.error("share link insert failed:", error.code, error.message);
       break;

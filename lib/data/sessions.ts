@@ -56,6 +56,10 @@ interface SessionRow {
   day_label: string;
   session_label: string;
   sort_order: number;
+  archived_at?: string | null;
+  archive_reason?: string | null;
+  cancelled_at?: string | null;
+  cancel_reason?: string | null;
 }
 
 export function mapProgramRow(row: ProgramRow): Program {
@@ -116,10 +120,42 @@ function mapSessionRow(row: SessionRow, items: Program[], partitions: Partition[
     sessionLabel: row.session_label,
     items,
     partitions,
+    archivedAt: row.archived_at ?? null,
+    archiveReason: row.archive_reason ?? null,
+    cancelledAt: row.cancelled_at ?? null,
+    cancelReason: row.cancel_reason ?? null,
   };
 }
 
-export async function fetchSessions(client: SupabaseClient, eventId: string): Promise<Session[]> {
+/**
+ * Presenter contacts are personal data (inventory KF-287). They are delivered only when the caller says the
+ * AUDIENCE may see them: "include" for editors, owners and the backstage (green-room) display, "omit" for
+ * everyone else. The default is "omit" so a new caller fails closed. The value is removed here, on the server
+ * side of the query, before any mapping, so no later code path can forward it by accident.
+ *
+ * Where the contact lives: today on programs.presenter_contact. Once the prepared migration
+ * (20261029090000_planning_foundation.sql) is applied it lives in the restricted program_contacts table and
+ * programs.presenter_contact is always null; "include" reads whichever holds it, so callers do not change.
+ */
+export type ContactDelivery = "include" | "omit";
+
+/**
+ * Sets presenter_contact on raw program rows for the audience: removed from every row for "omit", and for
+ * "include" taken from the restricted table when present, else the column. Used by every server read that returns
+ * program rows (fetchSessions, GET /api/programs) so there is one rule.
+ */
+export async function applyContactDelivery(client: SupabaseClient, eventId: string, rows: { id: string; presenter_contact: string | null }[], delivery: ContactDelivery): Promise<void> {
+  let restricted = new Map<string, string>();
+  if (delivery === "include") {
+    const { data, error } = await client.from("program_contacts").select("program_id, presenter_contact").eq("event_id", eventId);
+    if (!error && data) restricted = new Map((data as { program_id: string; presenter_contact: string | null }[]).filter((r) => r.presenter_contact).map((r) => [r.program_id, r.presenter_contact as string]));
+    // An error here (the table does not exist before the migration) is expected: the column on the row is then the source.
+  }
+  for (const row of rows) row.presenter_contact = delivery === "include" ? (restricted.get(row.id) ?? row.presenter_contact ?? null) : null;
+}
+
+export async function fetchSessions(client: SupabaseClient, eventId: string, opts: { contacts?: ContactDelivery } = {}): Promise<Session[]> {
+  const contacts: ContactDelivery = opts.contacts ?? "omit";
   const [
     { data: sessionRows, error: sessionsError },
     { data: programRows, error: programsError },
@@ -127,12 +163,14 @@ export async function fetchSessions(client: SupabaseClient, eventId: string): Pr
   ] = await Promise.all([
     client.from("sessions").select("*").eq("event_id", eventId).order("sort_order", { ascending: true }),
     client.from("programs").select("*").eq("event_id", eventId).order("sort_order", { ascending: true }),
-    client.from("partitions").select("*").eq("event_id", eventId).order("sort_order", { ascending: true }),
+    client.from("partitions").select("*").eq("event_id", eventId).order("sort_order", { ascending: true }).order("id", { ascending: true }),
   ]);
 
   if (sessionsError) throw sessionsError;
   if (programsError) throw programsError;
   if (partitionsError) throw partitionsError;
+
+  await applyContactDelivery(client, eventId, (programRows ?? []) as ProgramRow[], contacts);
 
   const itemsBySession = new Map<string, Program[]>();
   for (const row of (programRows ?? []) as ProgramRow[]) {

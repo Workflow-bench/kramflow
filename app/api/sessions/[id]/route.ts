@@ -44,6 +44,13 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
 
   const supabase = supabaseAdmin();
 
+  // Inventory KF-021: a show with run records is history. Deleting it would orphan them (and the database refuses with a
+  // foreign key), so say so and point at archiving, which keeps everything and can be undone.
+  const history = await supabase.from("runs").select("id").eq("event_id", auth.eventId).eq("show_id", id).limit(1);
+  if (!history.error && (history.data?.length ?? 0) > 0) {
+    return NextResponse.json({ ok: false, code: "has_history", error: "This session has run history, so it can't be deleted. Archive it instead: its runs and issued versions are kept." }, { status: 409 });
+  }
+
   // live_state.active_session_id references sessions(event_id, id) with no
   // ON DELETE clause (RESTRICT) — deleting a session that's currently the
   // active one violates that FK and fails outright. Clearing it first,

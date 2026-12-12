@@ -19,6 +19,10 @@ const DECAY_MS = 15 * 60_000;
 export async function POST(request: Request) {
   const ip = getClientIp(request);
   const reservation = await reserveAttempt(BUCKET, ip, POLICY, DECAY_MS);
+  // Without a working limiter, reset emails could be triggered without bound: refuse, send nothing (release candidate).
+  if (reservation.unavailable) {
+    return NextResponse.json({ ok: false, error: "Password reset is briefly unavailable. No email was sent. Try again in a minute." }, { status: 503, headers: { "Retry-After": "60" } });
+  }
   if (!reservation.allowed) {
     return NextResponse.json(
       { ok: false, error: "Too many reset requests. Please wait and try again.", retryAfterSeconds: reservation.retryAfterSeconds },

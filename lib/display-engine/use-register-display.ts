@@ -38,7 +38,7 @@ export function useRegisterDisplay(
   room: string | null,
   onCommand?: (command: DisplayCommand) => void
 ) {
-  const { state, clientId, registerDisplay, heartbeatDisplay, clearCommand } = useDisplayEngine();
+  const { state, clientId, registerDisplay, heartbeatDisplay, clearCommand, confirmRetired } = useDisplayEngine();
   const { latencyMs, resync } = useTimeSync();
   // A display route opened with an operator's own authenticated session
   // (eventId, no token) is the "Preview" surface — the fleet page's own
@@ -116,9 +116,18 @@ export function useRegisterDisplay(
     if (!command || !onCommandRef.current) return;
     if (handledIssuedAtRef.current === command.issuedAt) return;
     handledIssuedAtRef.current = command.issuedAt;
+    if (command.type === "retire") {
+      // KF-249: stop showing anything. Clear what this tab stored, tell the server the screen itself has stopped (the only thing that reads as 'retired'),
+      // then leave for a neutral page. Anything that fails along the way leaves the retire UNCONFIRMED on the operator's side; it is never assumed.
+      void (async () => {
+        try { window.sessionStorage.clear(); window.localStorage.removeItem("kf:displayIdentity"); } catch { /* storage unavailable: still leave the page */ }
+        try { await clearCommand(clientId); await confirmRetired(clientId); } finally { window.location.replace("/display-retired"); }
+      })();
+      return;
+    }
     onCommandRef.current(command);
     clearCommand(clientId);
-  }, [state.registry, clientId, clearCommand]);
+  }, [state.registry, clientId, clearCommand, confirmRetired]);
 
   return state.registry[clientId] ?? null;
 }

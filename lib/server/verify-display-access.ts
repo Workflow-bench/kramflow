@@ -1,6 +1,7 @@
 import "server-only";
 import { NextResponse } from "next/server";
 import { resolveShareLink, type ShareLinkInvalidReason } from "@/lib/server/share-links";
+import { linkAudienceOf } from "@/lib/server/data-scope";
 import { requireEventAccess, type EventRole } from "@/lib/server/require-event-access";
 
 // The authoritative, server-side gate for the four display pages
@@ -42,7 +43,7 @@ import { requireEventAccess, type EventRole } from "@/lib/server/require-event-a
 // field exists so callers that need to know "is this specific viewer the
 // owner" have a real, explicit answer instead of an ambient default.
 export type DisplayAccessResult =
-  | { ok: true; via: "session" | "token"; eventId: string; role?: EventRole }
+  | { ok: true; via: "session" | "token"; eventId: string; role?: EventRole; linkAudience?: "public" | "backstage" }
   | { ok: false; reason: ShareLinkInvalidReason | "no_token" };
 
 //
@@ -99,7 +100,7 @@ export async function verifyDisplayAccess(
   if (token) {
     const result = await resolveShareLink(token);
     if (!result.ok) return { ok: false, reason: result.reason };
-    return { ok: true, via: "token", eventId: result.link.event_id };
+    return { ok: true, via: "token", eventId: result.link.event_id, linkAudience: linkAudienceOf(result.link) };
   }
 
   return verifySessionAccess(requestedEventId);

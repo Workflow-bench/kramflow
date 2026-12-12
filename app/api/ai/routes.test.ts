@@ -132,6 +132,18 @@ describe("POST /api/ai/session-report", () => {
   });
 });
 
+describe("AI retrieval never carries a presenter contact (inventory KF-287)", () => {
+  it("the provider prompt has a has-contact flag, never the contact itself", async () => {
+    programRows = [{ id: "c1", sort_order: 1, type: "item", name: "Welcome", section_label: null, presenter: "Ada", presenter_contact: "+1 555 0100 SECRET", duration: 5, start_time: null, end_time: null, audio_mics: false, audio_track: false, video_sidescreen: "none", video_ppt_needed: false, backdrop: false, remarks: null, presenter_requirement: null, status: "confirmed" }];
+    runStructured.mockResolvedValue({ summary: "", findings: [] });
+    await reviewRoute.POST(json("/api/ai/readiness-review", { eventId: "ev1", sessionId: "s" }));
+    const sent = JSON.stringify(runStructured.mock.calls[0][0]);
+    expect(sent).not.toContain("SECRET");
+    expect(sent).not.toContain("555");
+    expect(sent).toMatch(/has_presenter_contact/);
+  });
+});
+
 describe("POST /api/ai/readiness-review", () => {
   const row = (order: number, extra: Record<string, unknown> = {}) => ({
     sort_order: order, type: "item", name: `Item ${order}`, section_label: null, presenter: "Alex", presenter_contact: "+1 555 0100",

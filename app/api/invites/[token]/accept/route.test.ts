@@ -22,10 +22,13 @@ function userWith(email: string, mustChangePassword: boolean) {
 vi.mock("@/lib/supabase/server", () => ({
   supabaseServer: async () => ({ auth: { getUser: async () => ({ data: { user: mockUser } }) } }),
   supabaseAdmin: () => ({
+    // These tests are about the earlier (unfenced) path, so the fenced function is reported as not installed; the fenced path has its own tests (accept-fenced.test.ts).
+    rpc: async () => ({ data: null, error: { code: "PGRST202", message: "Could not find the function public.collab_accept" } }),
     from: () => ({
       update: (patch: Record<string, unknown>) => {
         update(patch);
-        return { eq: (column: string, id: unknown) => eq(column, id) };
+        const q = { eq: (column: string, id: unknown) => { eq(column, id); return q; }, select: async () => ({ data: [{ id: "invite-1" }], error: eqImpl().error }) };
+        return q;
       },
     }),
   }),

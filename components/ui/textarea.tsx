@@ -1,3 +1,6 @@
+"use client";
+
+import { useFormField } from "./form-field";
 import { cn } from "@/lib/utils";
 
 // Input's multi-line counterpart — same tokens, so a form mixing single-
@@ -6,14 +9,21 @@ import { cn } from "@/lib/utils";
 export function Textarea({
   className,
   rows = 3,
+  id,
+  "aria-invalid": ariaInvalid,
+  "aria-describedby": ariaDescribedBy,
   ...props
 }: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  const field = useFormField();
   return (
     <textarea
+      id={id ?? field?.id}
+      aria-invalid={ariaInvalid ?? (field?.invalid || undefined)}
+      aria-describedby={[ariaDescribedBy, field?.describedBy].filter(Boolean).join(" ") || undefined}
       rows={rows}
       className={cn(
         // text-base below sm: — same iOS zoom-on-focus fix as Input.
-        "w-full rounded-control bg-background border border-line px-3 py-2 text-base sm:text-console-sm text-primary",
+        "w-full rounded-control bg-background border border-line-field px-3 py-2 text-base sm:text-console-sm text-primary",
         // max-h + overflow-y-auto caps the manual resize-y drag handle —
         // without it, dragging past a modal's height (e.g. Add/Edit Item's
         // Remarks field, above its sticky Save/Cancel footer) grows the

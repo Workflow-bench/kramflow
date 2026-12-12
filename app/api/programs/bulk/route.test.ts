@@ -71,7 +71,7 @@ describe("PATCH /api/programs/bulk event-scoping regressions", () => {
     const res = await patch({ eventId: "event-a", ids: ["program-1"], partitionId: "partition-foreign" });
 
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ ok: false, error: "Partition not found" });
+    expect(await res.json()).toEqual({ ok: false, error: "Section not found" });
     expect(rpc).not.toHaveBeenCalled();
     expect(logActivityAs).not.toHaveBeenCalled();
   });

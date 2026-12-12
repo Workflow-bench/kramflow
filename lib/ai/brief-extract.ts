@@ -1,0 +1,4 @@
+// Brief to reviewable facts (KF-330). The model proposes facts WITH the exact quote they came from; the server keeps only facts whose quote is really in the document
+// (lib/ai/verify.ts verifyBriefFacts), records where, flags uncertainty and conflicts, and lists what the document did not say. Nothing is written by this step.
+export const BRIEF_SYSTEM = "You read an event brief and list facts that are explicitly stated in it. For every fact give the field, the value, the EXACT quote from the document that states it, and your confidence. Mark uncertain: true when the document is ambiguous or contradicts itself. Never infer, never fill a gap, never invent a name, date, time or number. If something is not stated, leave it out.";
+export const buildBriefPrompt = (text: string) => `Document:\n"""\n${text.slice(0, 60_000)}\n"""\nFields you may report: eventName, date, venue, showName, cueName, presenter, startTime, durationMinutes, department, requirement.`;

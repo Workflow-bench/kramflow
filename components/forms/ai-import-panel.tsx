@@ -1,19 +1,25 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { describeRowError } from "@/lib/import/row-error";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { ParsedPartition, ParsedProgram, ParsedSession } from "@/lib/parse-cuesheet";
 import type { Session } from "@/lib/types";
 import { replacedSessions, type ImportDone } from "@/lib/cue-sheet-import-result";
+import { Checkbox } from "@/components/ui/checkbox";
+import { importDestination } from "@/lib/import/destinations";
+import { ImportAttemptCard } from "@/components/cue-sheet/import-attempt-card";
+import { AiAssist } from "@/components/forms/ai-assist";
+import { useImportAttempt } from "@/components/cue-sheet/use-import-attempt";
 
 interface AiPreview {
   sessions: ParsedSession[];
   partitions: ParsedPartition[];
   programs: ParsedProgram[];
   warnings: { item: number | null; message: string }[];
-  errors: { index: number; name: string; errors: string[] }[];
+  errors: { index: number; name: string; errors: string[]; fields?: string[] }[];
 }
 
 // Import from anything that reads like a run of show — a messy spreadsheet,
@@ -25,11 +31,20 @@ export function AiImportPanel({
   sessions,
   onDone,
   onCancel,
+  onLateSuccess,
+  onLeftUnresolved,
+  onBusyChange,
 }: {
   eventId: string;
   sessions: Session[];
   onDone: (done: ImportDone) => void;
   onCancel: () => void;
+  /** An abandoned attempt turned out to have been applied: refresh, nothing else. */
+  onLateSuccess?: () => void;
+  /** The panel closed while an attempt was unresolved. */
+  onLeftUnresolved?: (text: string) => void;
+  /** True while an import attempt is sending or unresolved, so other import methods are held back. */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [text, setText] = useState("");
@@ -37,9 +52,40 @@ export function AiImportPanel({
   const [removed, setRemoved] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // After an unresolved attempt is abandoned, importing again is a NEW import: the operator
+  // re-acknowledges what it replaces right now.
+  const [freshAck, setFreshAck] = useState<{ required: boolean; given: boolean }>({ required: false, given: false });
+
+  // Reading is a request to the AI provider and only ever starts from the button. Its answer is
+  // dropped if the panel was closed or a newer read started.
+  const readState = useRef<{ token: number; abort: AbortController | null }>({ token: 0, abort: null });
+  useEffect(() => {
+    const r = readState.current;
+    return () => {
+      r.token++;
+      r.abort?.abort();
+    };
+  }, []);
+
+  const { attempt, state: attemptState, locked } = useImportAttempt({
+    eventId,
+    // The reviewed payload was frozen when the attempt began; this only transports it.
+    post: async (body, signal) => {
+      const res = await fetch("/api/ai/cue-sheet-import/commit", { method: "POST", headers: { "Content-Type": "application/json" }, body, signal });
+      return { status: res.status, text: await res.text() }; // the same deadline covers the body
+    },
+    onDone,
+    onLateSuccess,
+    onLeftUnresolved,
+    onBusyChange,
+  });
 
   async function handleRead() {
-    if (busy || (!file && !text.trim())) return;
+    if (busy || locked || (!file && !text.trim())) return;
+    const r = readState.current;
+    const token = ++r.token;
+    const abort = new AbortController();
+    r.abort = abort;
     setBusy(true);
     setError(null);
     try {
@@ -47,18 +93,21 @@ export function AiImportPanel({
       body.append("eventId", eventId);
       if (file) body.append("file", file);
       else body.append("text", text);
-      const res = await fetch("/api/ai/cue-sheet-import", { method: "POST", body });
+      const res = await fetch("/api/ai/cue-sheet-import", { method: "POST", body, signal: abort.signal });
       const data = await res.json().catch(() => null);
+      if (token !== r.token) return;
       if (!res.ok || !data?.ok) {
         setError(data?.error ?? "Couldn't read that document. Try again.");
         return;
       }
       setPreview(data);
       setRemoved(new Set());
+      setFreshAck({ required: false, given: false });
     } catch {
+      if (token !== r.token) return;
       setError("Couldn't reach the server. Try again.");
     } finally {
-      setBusy(false);
+      if (token === r.token) setBusy(false);
     }
   }
 
@@ -84,27 +133,13 @@ export function AiImportPanel({
 
   const remainingErrors = preview?.errors.filter((e) => !removed.has(e.index)) ?? [];
 
-  async function handleConfirm() {
-    if (!kept || busy || kept.programs.length === 0) return;
-    setBusy(true);
+  // Freeze exactly what was reviewed (kept rows, resequenced) and where it will land, then hand it to the controller.
+  function handleConfirm() {
+    if (!kept || locked || kept.programs.length === 0) return;
+    if (freshAck.required && !freshAck.given) return;
     setError(null);
-    try {
-      const res = await fetch("/api/ai/cue-sheet-import/commit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ eventId, sheet: kept }),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.ok) {
-        setError(data?.error ?? "Failed to import. Try again.");
-        return;
-      }
-      onDone({ sessionIds: data.sessionIds ?? {}, sessions: kept.sessions, programs: kept.programs });
-    } catch {
-      setError("Couldn't reach the server. Try again.");
-    } finally {
-      setBusy(false);
-    }
+    attempt.begin({ eventId, sheet: kept, destination: importDestination(kept.sessions, sessions) });
+    setFreshAck({ required: false, given: false });
   }
 
   if (!preview || !kept) {
@@ -140,6 +175,7 @@ export function AiImportPanel({
           </Button>
         </div>
         {busy && <p className="text-console-meta text-muted-2">A long cue sheet can take a minute or two.</p>}
+        <AiAssist eventId={eventId} />
       </div>
     );
   }
@@ -149,6 +185,8 @@ export function AiImportPanel({
 
   return (
     <div className="flex flex-col gap-4">
+      {/* While an attempt is open the reviewed rows are locked: the request was frozen when it began. */}
+      <fieldset disabled={locked} className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0">
       <p className="text-console-sm text-muted">
         The AI found {kept.sessions.length} session{kept.sessions.length === 1 ? "" : "s"} and {kept.programs.length} item
         {kept.programs.length === 1 ? "" : "s"}. AI can misread a document, so check the rows below and remove any that are wrong.
@@ -184,7 +222,7 @@ export function AiImportPanel({
         <ul className="text-console-meta text-status-red flex flex-col gap-1 max-h-32 overflow-y-auto">
           {remainingErrors.map((e) => (
             <li key={e.index}>
-              Item {e.index + 1} ({e.name || "untitled"}): {e.errors.join(", ")} — remove it to continue.
+              {describeRowError(e)} — remove it to continue.
             </li>
           ))}
         </ul>
@@ -249,22 +287,44 @@ export function AiImportPanel({
 
       {error && <p className="text-console-meta text-status-red">{error}</p>}
 
-      <div className="flex items-center gap-3">
-        <Button
-          variant="primary"
-          onClick={handleConfirm}
-          disabled={remainingErrors.length > 0 || kept.programs.length === 0}
-          loading={busy}
-        >
-          Confirm import
-        </Button>
-        <Button variant="ghost" onClick={() => setPreview(null)} disabled={busy}>
-          Back
-        </Button>
-        <Button variant="ghost" onClick={onCancel} disabled={busy}>
-          Cancel
-        </Button>
-      </div>
+      {freshAck.required && (
+        <Checkbox
+          checked={freshAck.given}
+          onChange={(given) => setFreshAck({ required: true, given })}
+          label={
+            replacing.length > 0
+              ? `I understand this is a new import and replaces what ${replacing.length === 1 ? `“${replacing[0].day_label} • ${replacing[0].session_label}”` : `these ${replacing.length} sessions`} hold${replacing.length === 1 ? "s" : ""} right now.`
+              : "I understand this is a new import, separate from the one I stopped tracking."
+          }
+        />
+      )}
+      </fieldset>
+
+      <ImportAttemptCard
+        state={attemptState}
+        eventId={eventId}
+        lockedWhat="The proposed rows and your removals"
+        onCheck={() => void attempt.reconcile()}
+        onStopTracking={() => {
+          attempt.abandon();
+          setFreshAck({ required: true, given: false });
+        }}
+        onDismissNotice={attempt.dismissNotice}
+      />
+
+      {!locked && (
+        <div className="flex items-center gap-3">
+          <Button variant="primary" onClick={handleConfirm} disabled={remainingErrors.length > 0 || kept.programs.length === 0 || (freshAck.required && !freshAck.given)}>
+            Confirm import
+          </Button>
+          <Button variant="ghost" onClick={() => setPreview(null)}>
+            Back
+          </Button>
+          <Button variant="ghost" onClick={onCancel}>
+            Cancel
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

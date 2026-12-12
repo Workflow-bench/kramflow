@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { lockGuard } from "@/lib/server/row-locks";
 import { requireEventAccess } from "@/lib/server/require-event-access";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { logActivityAs } from "@/lib/server/activity-log";
@@ -26,6 +27,8 @@ export async function POST(request: Request) {
 
   const uniqueIds = [...new Set([idA, idB])];
   const supabase = supabaseAdmin();
+  const locked = await lockGuard(supabase, auth.eventId, uniqueIds, auth.userId);
+  if (locked) return locked;
   const { data: owned, error: ownedError } = await supabase
     .from("programs")
     .select("id, name")

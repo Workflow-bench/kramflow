@@ -24,7 +24,7 @@ export function SessionReadiness({
   if (checks.length === 0) {
     return (
       <div className="flex items-center gap-2 flex-wrap">
-        <OperationalStatusOk label="Ready to go live" />
+        <OperationalStatusOk label="No automatic problems found" />
       </div>
     );
   }

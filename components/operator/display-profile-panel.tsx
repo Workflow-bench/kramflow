@@ -1,6 +1,7 @@
 "use client";
 
 import { forwardRef, useEffect, useImperativeHandle, useState } from "react";
+import { ASPECTS, FONT_SCALES, normalizeFormat } from "@/lib/display-engine/format";
 import { LayoutGrid, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -115,6 +116,7 @@ export const DisplayProfilePanel = forwardRef<
       viewingDistance: profile.viewingDistance,
       accentColor: profile.accentColor,
       customText: profile.customText,
+      format: normalizeFormat(profile.format),
     });
     setEditing(profile);
   }
@@ -255,6 +257,16 @@ export const DisplayProfilePanel = forwardRef<
                 />
               </div>
             </div>
+
+            <fieldset className="grid grid-cols-2 gap-3 sm:grid-cols-5" data-format>
+              <legend className="text-console-meta text-muted-2 mb-1">Formatting for the room</legend>
+              <label className="flex flex-col gap-1 text-console-meta text-muted-2">Text size<select aria-label="Text size" className="min-h-10 rounded-control border border-line bg-surface px-2 text-console-sm text-primary" value={draft.format?.fontScale ?? 1} onChange={(e) => setDraft((d) => ({ ...d, format: normalizeFormat({ ...d.format, fontScale: Number(e.target.value) }) }))}>{FONT_SCALES.map((f) => <option key={f} value={f}>{Math.round(f * 100)}%</option>)}</select></label>
+              <label className="flex flex-col gap-1 text-console-meta text-muted-2">Contrast<select aria-label="Contrast" className="min-h-10 rounded-control border border-line bg-surface px-2 text-console-sm text-primary" value={draft.format?.contrast ?? "normal"} onChange={(e) => setDraft((d) => ({ ...d, format: normalizeFormat({ ...d.format, contrast: e.target.value }) }))}><option value="normal">Normal</option><option value="high">High</option></select></label>
+              <label className="flex flex-col gap-1 text-console-meta text-muted-2">Frame<select aria-label="Frame" className="min-h-10 rounded-control border border-line bg-surface px-2 text-console-sm text-primary" value={draft.format?.aspect ?? "auto"} onChange={(e) => setDraft((d) => ({ ...d, format: normalizeFormat({ ...d.format, aspect: e.target.value }) }))}>{ASPECTS.map((a) => <option key={a} value={a}>{a === "auto" ? "Fill the screen" : a}</option>)}</select></label>
+              <label className="flex flex-col gap-1 text-console-meta text-muted-2">Spacing<select aria-label="Spacing" className="min-h-10 rounded-control border border-line bg-surface px-2 text-console-sm text-primary" value={draft.format?.spacing ?? "normal"} onChange={(e) => setDraft((d) => ({ ...d, format: normalizeFormat({ ...d.format, spacing: e.target.value }) }))}><option value="normal">Normal</option><option value="loose">Loose</option></select></label>
+              <label className="flex items-center gap-2 pt-5 text-console-sm text-primary"><input type="checkbox" checked={draft.format?.mirror === true} onChange={(e) => setDraft((d) => ({ ...d, format: normalizeFormat({ ...d.format, mirror: e.target.checked }) }))} />Mirror</label>
+              <p className="col-span-full text-console-meta text-muted-2">Text always wraps, so a larger size never cuts a long word off. Mirroring flips the layout only; timing and content are unchanged.</p>
+            </fieldset>
 
             {Object.values(draft.zones).includes("custom-text") && (
               <div className="flex flex-col gap-1.5">

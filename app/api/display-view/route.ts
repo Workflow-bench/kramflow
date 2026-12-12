@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { fetchSessions } from "@/lib/data/sessions";
 import { verifyDisplayAccess } from "@/lib/server/verify-display-access";
+import { contactDelivery } from "@/lib/server/data-scope";
+import { outputBasisOf, projectLiveRow, projectSessions, screenOf } from "@/lib/server/display-projection";
+import { outputReadinessFor } from "@/lib/server/output-readiness";
 
 // GET ?token=... | ?eventId=... — the read path for the four public TV
 // displays (General/AV/Green Room/Presenter). They poll this every ~2-3s
@@ -45,7 +48,10 @@ export async function GET(request: Request) {
   const admin = supabaseAdmin();
   const [sessions, eventResult, liveStateResult, displayStateResult, typeStateResult, registryResult, broadcastsResult] =
     await Promise.all([
-      fetchSessions(admin, access.eventId),
+      fetchSessions(admin, access.eventId, {
+        // Presenter contacts reach a screen only when the audience may have them (lib/server/data-scope.ts): never a public link.
+        contacts: contactDelivery(access.via === "session" ? { kind: "member", role: access.role ?? "viewer" } : { kind: "display-link", linkAudience: access.linkAudience ?? "public", displayType }),
+      }),
       admin.from("events").select("name, venue").eq("id", access.eventId).single(),
       admin.from("live_state").select("*").eq("event_id", access.eventId).single(),
       admin.from("display_state").select("*").eq("event_id", access.eventId).single(),
@@ -81,9 +87,34 @@ export async function GET(request: Request) {
       }
     : null;
 
+  // A no-login output receives a PROJECTION chosen on the server for its screen type; a signed-in member previewing a screen keeps the full plan.
+  const viaLink = access.via === "token";
+  const shownSessions = viaLink ? projectSessions(sessions, screenOf(displayType)) : sessions;
+  const liveRow = liveStateResult.data as Record<string, unknown>;
+  const output = await outputBasisOf(admin, access.eventId, sessions, (liveRow?.active_session_id as string | null | undefined) ?? null);
+
+  // Accountable readiness for the BACKSTAGE screens only (KF-196). A public link gets "restricted" and no detail; the legacy speaker-ready flag stays in
+  // displayState, separate, and is never an input here.
+  const backstageScreen = displayType === "green-room" || displayType === "presenter";
+  const readiness = backstageScreen
+    ? await outputReadinessFor({
+        admin,
+        eventId: access.eventId,
+        sessions,
+        planVersion: output.plan.version,
+        liveShowId: (liveRow?.active_session_id as string | null | undefined) ?? null,
+        currentOrder: ((liveRow?.progress_by_session as Record<string, { currentOrder?: number | null }> | undefined)?.[(liveRow?.active_session_id as string) ?? ""]?.currentOrder) ?? null,
+        detail: access.via === "session" || access.linkAudience === "backstage",
+      })
+    : undefined;
+
   return NextResponse.json({
     ok: true,
     eventId: access.eventId,
+    ...(readiness ? { readiness } : {}),
+    // Which plan version and run this output follows, and the server's clock for judging its age (KF-240).
+    output,
+    serverTime: Date.now(),
     // The public displays previously had no account-level event identity at
     // all — only an optional per-session "Display title" field. A viewer
     // standing in front of a TV in a multi-tenant venue had no way to
@@ -91,8 +122,8 @@ export async function GET(request: Request) {
     // KF-014 / design-system audit's "generic public display identity").
     eventName: eventResult.data?.name ?? null,
     eventVenue: eventResult.data?.venue ?? null,
-    sessions,
-    liveState: liveStateResult.data,
+    sessions: shownSessions,
+    liveState: viaLink ? projectLiveRow(liveRow) : liveStateResult.data,
     displayState,
     displayRegistry: registryResult.data ?? [],
     displayBroadcasts: broadcastsResult.data ?? [],

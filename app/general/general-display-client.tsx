@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { useDisplayView } from "@/lib/use-display-view";
 import { getSessionById } from "@/lib/data/sessions";
 import { getLive, getNext, getOnDeck } from "@/lib/types";
@@ -8,9 +7,9 @@ import { useDisplayEngine } from "@/lib/display-engine/store";
 import { DisplayEngineProvider } from "@/lib/display-engine/context";
 import type { EventRole } from "@/lib/event-context";
 import { useDisplayClock, formatClock } from "@/lib/display-engine/use-display-timer";
+import { useLiveClock } from "@/lib/time-reference/use-live-clock";
 import { useDisplayCommands } from "@/lib/display-engine/use-display-commands";
 import { deriveStageStatus } from "@/lib/display-engine/live-progress";
-import { useTimeSync, syncedNow } from "@/lib/display-engine/use-time-sync";
 import { useFullscreen } from "@/lib/display-engine/use-fullscreen";
 import { LinkInvalid } from "@/components/auth/link-invalid";
 import { DisplayShell } from "@/components/display-engine/display-shell";
@@ -59,7 +58,7 @@ export default function GeneralDisplayClient({
 }
 
 function GeneralDisplayInner({ token, eventId }: { token?: string; eventId?: string }) {
-  const { sessions, liveState: appState, connectionStatus, lastUpdatedAt, eventName, eventVenue, accessError } = useDisplayView({
+  const { sessions, liveState: appState, connectionStatus, lastUpdatedAt, output, eventName, eventVenue, accessError } = useDisplayView({
     token,
     eventId,
     displayType: "general",
@@ -67,7 +66,6 @@ function GeneralDisplayInner({ token, eventId }: { token?: string; eventId?: str
   const session = getSessionById(sessions, appState.activeSessionId);
   const { state: engine } = useDisplayEngine();
 
-  const { offsetMs } = useTimeSync();
   const fullscreen = useFullscreen();
 
   const live = session ? getLive(session, appState) : null;
@@ -85,16 +83,13 @@ function GeneralDisplayInner({ token, eventId }: { token?: string; eventId?: str
     "general"
   );
 
-  const clockLabel = useDisplayClock(offsetMs);
-  const [now, setNow] = useState<number | null>(null);
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
+  const clockLabel = useDisplayClock();
+  // KF-003: one shared server-time reference for both "which day is today"
+  // and the countdown itself (it was a wall-clock tick plus a separate offset).
+  const now = useLiveClock()?.nowMs ?? null;
 
   const nextTargetMs = next?.scheduledStart && now !== null ? parseTimeToday(next.scheduledStart, now) : null;
-  const countdownToNext =
-    nextTargetMs !== null ? Math.max(0, Math.round((nextTargetMs - syncedNow(offsetMs)) / 1000)) : null;
+  const countdownToNext = nextTargetMs !== null && now !== null ? Math.max(0, Math.round((nextTargetMs - now) / 1000)) : null;
 
   // F-10 (Phase 7B): a share link revoked/expired while this display was
   // already open — polling now reports it, but nothing rendered the
@@ -106,7 +101,7 @@ function GeneralDisplayInner({ token, eventId }: { token?: string; eventId?: str
   }
 
   return (
-    <DisplayShell wakeLockEnabled connectionStatus={connectionStatus} lastUpdatedAt={lastUpdatedAt}>
+    <DisplayShell wakeLockEnabled connectionStatus={connectionStatus} lastUpdatedAt={lastUpdatedAt} output={output}>
       <HoldScreen hold={engine.hold} />
       {display && <BroadcastOverlay displayId={display.id} displayType="general" />}
       <TestMessageOverlay message={testMessage} />

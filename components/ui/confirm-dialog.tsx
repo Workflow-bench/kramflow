@@ -28,6 +28,8 @@ export interface ConfirmDialogProps {
   open: boolean;
   title: string;
   description?: string;
+  /** Extra read-only content shown under the description (for example a checklist of facts). */
+  children?: React.ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
   tone?: "default" | "danger" | "danger-solid";
@@ -36,6 +38,8 @@ export interface ConfirmDialogProps {
   // at all (previously true for every caller — Jump, Display Manager,
   // Broadcast Center's emergency/destructive confirms all shared this gap).
   loading?: boolean;
+  /** The action cannot be confirmed right now (for example a start with a known blocker). The reason is the caller's to show. */
+  confirmDisabled?: boolean;
   // Tier 4 only: the confirm button stays disabled until the operator types
   // this exact value. Reserved for the single highest-consequence action in
   // the product (event delete) — nothing else in the app warrants it.
@@ -48,15 +52,31 @@ export function ConfirmDialog({
   open,
   title,
   description,
+  children,
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
   tone = "default",
   loading = false,
+  confirmDisabled = false,
   requireTypedConfirmation,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  // The title, description and body share ONE scroll region. When (and only when) it overflows (a long event name at enlarged text on a
+  // phone, a long checklist) it becomes a named, focusable region in the dialog's Tab cycle, so its whole text can be read and scrolled with
+  // the keyboard (Arrow/Page keys); when everything fits it adds no tab stop. Measured by a ResizeObserver, whose callbacks run after layout.
+  const regionRef = useRef<HTMLDivElement>(null);
+  const [regionScrolls, setRegionScrolls] = useState(false);
+  useEffect(() => {
+    if (!open || typeof ResizeObserver === "undefined") return;
+    const el = regionRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setRegionScrolls(el.scrollHeight > el.clientHeight + 1));
+    ro.observe(el);
+    for (const child of Array.from(el.children)) ro.observe(child);
+    return () => ro.disconnect();
+  }, [open, title, description, children, requireTypedConfirmation]);
   const titleId = useId();
   const descriptionId = useId();
   const [typedValue, setTypedValue] = useState("");
@@ -100,7 +120,7 @@ export function ConfirmDialog({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.25, ease: "easeOut" }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm px-6"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm px-3 py-3 sm:px-6 sm:py-4"
           onClick={loading ? undefined : onCancel}
         >
           <motion.div
@@ -114,10 +134,23 @@ export function ConfirmDialog({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 8 }}
             transition={{ duration: 0.25, ease: "easeOut" }}
-            className="w-full max-w-sm rounded-panel bg-card p-6 focus:outline-none"
+            // Height is bounded to the visible viewport (dynamic units, so mobile browser
+            // chrome and zoom are respected). The actions stay put; the title, description
+            // and body scroll together, so neither a long title nor a long checklist can
+            // push the actions off screen, and nothing is clipped where a keyboard can't reach.
+            className="flex w-full max-w-sm max-h-[calc(100dvh-1.5rem)] flex-col rounded-panel bg-card p-4 sm:max-h-[calc(100dvh-2rem)] sm:p-6 focus:outline-none"
             onClick={(e) => e.stopPropagation()}
           >
-            <h2 id={titleId} className="text-console-lg text-primary">
+            <div
+              ref={regionRef}
+              data-confirm-body
+              data-scrolls={regionScrolls ? "" : undefined}
+              tabIndex={regionScrolls ? 0 : undefined}
+              role={regionScrolls ? "region" : undefined}
+              aria-labelledby={regionScrolls ? titleId : undefined}
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain break-words -mx-1 px-1 rounded-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+            <h2 id={titleId} className="text-console-lg text-primary break-words">
               {title}
             </h2>
             {description && (
@@ -125,6 +158,7 @@ export function ConfirmDialog({
                 {description}
               </p>
             )}
+            {children}
             {requireTypedConfirmation && (
               <div className="mt-4">
                 <label className="text-console-meta text-muted-2 block mb-1.5">{requireTypedConfirmation.label}</label>
@@ -136,13 +170,14 @@ export function ConfirmDialog({
                 />
               </div>
             )}
-            <div className="flex items-center gap-3 mt-6">
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-3 mt-6">
               <Button
                 variant={tone === "danger-solid" ? "danger-solid" : tone === "danger" ? "danger" : "primary"}
                 size="md"
-                className="flex-1"
+                className="flex-1 min-w-fit"
                 loading={loading}
-                disabled={typedMismatch}
+                disabled={typedMismatch || confirmDisabled}
                 onClick={onConfirm}
               >
                 {confirmLabel}
@@ -150,7 +185,7 @@ export function ConfirmDialog({
               <Button
                 variant="ghost"
                 size="md"
-                className="flex-1"
+                className="flex-1 min-w-fit"
                 disabled={loading}
                 onClick={onCancel}
                 // A destructive confirmation opens on the safe action: Enter here

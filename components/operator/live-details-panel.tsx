@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { effectiveNotes, getLive, getNext, getOnDeck, driftMinutes, type LiveState, type Program, type Session } from "@/lib/types";
 import {
   computeRundownProjection,
@@ -11,8 +11,10 @@ import {
   formatMinutes,
 } from "@/lib/timing";
 import { useEventStore } from "@/lib/store";
-import { useEventId } from "@/lib/event-context";
-import { useCountdown } from "@/lib/use-countdown";
+import { useEventClock, useEventId, useEventTimezone } from "@/lib/event-context";
+import { BASELINE_LABEL, describeVariance, VARIANCE_LEGEND } from "@/lib/time-language";
+import { useLiveCountdown } from "@/lib/use-countdown";
+import { useLiveClock } from "@/lib/time-reference/use-live-clock";
 import { formatClock } from "@/lib/display-engine/use-display-timer";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { ProgressBar } from "@/components/ui/progress-bar";
@@ -28,13 +30,17 @@ import { cn } from "@/lib/utils";
 export function LiveDetailsPanel({
   session,
   hideNotes = false,
+  compact = false,
 }: {
   session: Session;
-  /** Mobile-only: Notes renders separately via <LiveNotes> further down the
-   *  page instead of inline here — see operator/page.tsx's mobile ordering
-   *  comment for why. Desktop/tablet never pass this, so their layout is
-   *  unchanged. */
+  /** Notes renders separately via <LiveNotes> further down the page instead
+   *  of inline here — see operator/page.tsx's ordering comments. */
   hideNotes?: boolean;
+  /** F01 (2026-10 review): constrained layouts (tablet column, phone) put
+   *  ownership + transport directly after the timer, so Next/On deck moves
+   *  out (rendered via <LiveRunPosition> after Controls) and spacing
+   *  tightens. Wide desktop keeps the full panel. */
+  compact?: boolean;
 }) {
   const { state } = useEventStore();
   const live = getLive(session, state);
@@ -42,13 +48,14 @@ export function LiveDetailsPanel({
   const onDeck = getOnDeck(session, state);
   const progress = state.progressBySession[state.activeSessionId];
   const currentOrder = progress?.currentOrder ?? null;
-  const countdown = useCountdown(progress?.startedAt ?? null, live?.durationMinutes ?? 0, state.pausedAt);
+  const countdown = useLiveCountdown(progress?.startedAt ?? null, live?.durationMinutes ?? 0, state.pausedAt);
   const isFinished = currentOrder !== null && currentOrder > session.items.length;
   // EXPECTED_START(next item) = PLANNED_START(next item) + current drift —
   // see lib/timing.ts's module doc. The same one number applies uniformly
   // to every not-yet-reached item ("if current drift persists"), so Next
   // needs nothing more than the live item's own drift, already computed.
-  const currentDriftMinutes = live ? driftMinutes(live, state) : null;
+  const tz = useEventTimezone();
+  const currentDriftMinutes = live ? driftMinutes(live, state, tz) : null;
 
   if (isFinished) return <SessionSummary session={session} state={state} />;
 
@@ -95,43 +102,50 @@ export function LiveDetailsPanel({
           requirement, previously unaddressed. aria-atomic=false so only the
           part that actually changed (title, or the countdown ticking) is
           announced, not the whole block every second. */}
-      <div aria-live="polite" aria-atomic="false">
+      {/* Only the identity block is a live region. The countdown used to sit
+          inside it too, which made screen readers announce every second. */}
+      <div aria-live="polite" aria-atomic="true">
         {live.kicker && <p className="text-console-meta text-muted-2 mt-3">{live.kicker}</p>}
-        <p className="text-console-lg font-semibold text-primary mt-1">{live.title}</p>
+        <p className="text-console-lg font-semibold text-primary mt-1 break-words">{live.title}</p>
         {live.presenter && <p className="text-console-sm text-muted mt-2">{live.presenter}</p>}
+      </div>
+      <div>
         <DriftLine program={live} state={state} />
-        <ProjectedFinishLine session={session} state={state} />
+        {!compact && <ProjectedFinishLine session={session} state={state} />}
 
         {live.type === "item" && live.durationMinutes > 0 && (
-          <div className="mt-6 sm:mt-8">
+          <div className={compact ? "mt-3" : "mt-6 sm:mt-8"}>
             <p
               className={cn(
-                "text-console-headline tabular-nums transition-colors duration-200",
+                // Smaller clock on short screens (≤700px tall) to keep the
+                // transport above the fold; still the largest text in view.
+                "text-console-headline [@media(max-height:700px)]:text-[3rem] [@media(max-height:700px)]:leading-none tabular-nums transition-colors duration-200",
                 severity === "overrun" ? "text-status-red" : severity === "approaching" ? "text-status-orange" : "text-primary"
               )}
             >
               {countdown.isOverrun ? "+" : ""}
               {formatClock(countdown.remainingSeconds)}
             </p>
-            <div className="mt-3">
+            <div className={compact ? "mt-2" : "mt-3"}>
               <ProgressBar
                 fraction={countdown.fraction}
                 tone={state.pausedAt ? "orange" : severity === "overrun" ? "red" : severity === "approaching" ? "orange" : "green"}
               />
             </div>
-            <p className="text-console-meta text-muted mt-2">
+            <p className={cn("text-console-meta text-muted", compact ? "mt-1" : "mt-2")}>
+              {state.pausedAt ? "On hold · " : ""}
               {countdown.isOverrun ? "over" : "remaining"}
             </p>
-            <div className="mt-4">
-              <TimeCorrectionControl />
+            <div className={compact ? "mt-2" : "mt-4"}>
+              <TimeCorrectionControl dense={compact} />
             </div>
           </div>
         )}
       </div>
 
-      <RunPosition next={next} onDeck={onDeck} currentDriftMinutes={currentDriftMinutes} />
+      {!compact && <RunPosition next={next} onDeck={onDeck} currentDriftMinutes={currentDriftMinutes} />}
 
-      {!hideNotes && (
+      {!hideNotes && !compact && (
         <div className="mt-10 flex-1 flex flex-col min-h-0">
           <LiveNotesFields session={session} />
         </div>
@@ -211,6 +225,26 @@ function LiveNotesFields({ session }: { session: Session }) {
   );
 }
 
+// Next / On deck on its own, for compact layouts that place it after the
+// transport controls (see LiveDetailsPanel's `compact`).
+export function LiveRunPosition({ session }: { session: Session }) {
+  const { state } = useEventStore();
+  const tz = useEventTimezone();
+  const live = getLive(session, state);
+  const currentOrder = state.progressBySession[state.activeSessionId]?.currentOrder ?? null;
+  if (currentOrder === null || !live || currentOrder > session.items.length) return null;
+  return (
+    <div>
+      <ProjectedFinishLine session={session} state={state} />
+      <RunPosition
+        next={getNext(session, state)}
+        onDeck={getOnDeck(session, state)}
+        currentDriftMinutes={driftMinutes(live, state, tz)}
+      />
+    </div>
+  );
+}
+
 // Mobile-only placement of the notes editor, positioned lower on the page
 // (see operator/page.tsx) than Live Now's other content — see this file's
 // LiveDetailsPanel hideNotes prop comment.
@@ -230,12 +264,13 @@ export function LiveNotes({ session }: { session: Session }) {
 // Rehearsal never touches it, so this never shows a rehearsal run as
 // "12m behind" against the real schedule).
 function DriftLine({ program, state }: { program: Program; state: LiveState }) {
-  const drift = driftMinutes(program, state);
+  const tz = useEventTimezone();
+  const drift = driftMinutes(program, state, tz);
   if (drift === null) return null;
 
   const severity = driftSeverity(drift);
   if (severity === "on-schedule") {
-    return <p className="text-console-meta text-muted-2 mt-2">On schedule</p>;
+    return <p className="text-console-meta text-muted-2 mt-2">{describeVariance(0, "schedule")}</p>;
   }
   const behind = drift > 0;
   // ±10s reads identically to ±4m today (both just "mild," same weight as
@@ -243,8 +278,10 @@ function DriftLine({ program, state }: { program: Program; state: LiveState }) {
   // (the ≥5min line, same one lib/timing.ts's Presenter-timer-derived
   // threshold uses) is the one case this phase's own instruction called
   // out: "do not make ±10 seconds visually equivalent to +20 minutes."
+  // Wording and sign come from lib/time-language.ts (+ = later, - = earlier), and the baseline is named.
   return (
     <p
+      title={`Measured against the planned start (${BASELINE_LABEL.planned}). ${VARIANCE_LEGEND}`}
       className={cn(
         "text-console-meta mt-2 tabular-nums",
         severity === "significant"
@@ -256,7 +293,7 @@ function DriftLine({ program, state }: { program: Program; state: LiveState }) {
             : "text-status-blue"
       )}
     >
-      {Math.abs(drift)}m {behind ? "behind schedule" : "ahead of schedule"}
+      {describeVariance(drift, "schedule")}
     </p>
   );
 }
@@ -269,13 +306,16 @@ function DriftLine({ program, state }: { program: Program; state: LiveState }) {
 // second — formatClockTime only shows hour:minute, so finer-grained
 // updates would just be wasted renders, not any real added precision.
 function ProjectedFinishLine({ session, state }: { session: Session; state: LiveState }) {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 30_000);
-    return () => clearInterval(id);
-  }, []);
-
-  const projection = computeRundownProjection(session, state, now);
+  const { timezone: tz, timeFormat } = useEventClock();
+  // KF-003: the shared server-time reference (same "now" as the countdown),
+  // bucketed to 30 s so the projection is recomputed at the old cadence.
+  const clock = useLiveClock();
+  const bucketMs = clock ? Math.floor(clock.nowMs / 30_000) * 30_000 : null;
+  const projection = useMemo(
+    () => (bucketMs === null ? null : computeRundownProjection(session, state, new Date(bucketMs), tz)),
+    [session, state, bucketMs, tz]
+  );
+  if (!projection) return null;
 
   if (projection.finish.kind === "unavailable") {
     // "finished" is handled by SessionSummary taking over the whole panel;
@@ -289,12 +329,16 @@ function ProjectedFinishLine({ session, state }: { session: Session; state: Live
   const severity = projection.currentDriftMinutes !== null ? driftSeverity(projection.currentDriftMinutes) : "on-schedule";
   return (
     <p
+      title={projection.finish.kind === "projected" ? "An estimate. It assumes the live cue runs to its planned end and the cues still to come run to their planned length. Hold moves it later." : "The plan's own finish, before any cue has gone live."}
       className={cn(
         "text-console-meta mt-1 tabular-nums",
         severity === "significant" ? "text-status-orange font-medium" : "text-muted-2"
       )}
     >
-      {label} ~{formatClockTime(projection.finish.at)}
+      {label} ~{formatClockTime(projection.finish.at, { tz, format: timeFormat })}
+      <span className="sr-only">
+        {projection.finish.kind === "projected" ? ". An estimate: it assumes the live cue runs to its planned end and the cues still to come run to their planned length." : ". The plan's own finish, before any cue has gone live."}
+      </span>
     </p>
   );
 }
@@ -329,7 +373,8 @@ interface ActivityRow {
 function SessionSummary({ session, state }: { session: Session; state: LiveState }) {
   const eventId = useEventId();
   const [rows, setRows] = useState<ActivityRow[] | null>(null);
-  const report = computeSessionTimingReport(session, state);
+  const { timezone: reportTz, timeFormat: reportFormat } = useEventClock();
+  const report = computeSessionTimingReport(session, state, reportTz);
 
   useEffect(() => {
     let cancelled = false;
@@ -367,7 +412,7 @@ function SessionSummary({ session, state }: { session: Session; state: LiveState
       </p>
       {report.actualStart && report.actualFinish && (
         <p className="text-console-meta text-muted-2 mt-1">
-          {formatClockTime(report.actualStart)} – {formatClockTime(report.actualFinish)}
+          {formatClockTime(report.actualStart, { tz: reportTz, format: reportFormat })} – {formatClockTime(report.actualFinish, { tz: reportTz, format: reportFormat })}
         </p>
       )}
 

@@ -1,56 +1,45 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useMemo } from "react";
+import { useEventClock } from "@/lib/event-context";
+import { useLiveClock } from "@/lib/time-reference/use-live-clock";
 
-// A plain browser-clock readout for authenticated Console surfaces — no
-// server-offset correction (that's lib/display-engine/use-time-sync.ts's
-// job for anonymous Stage viewers, where clock skew actually matters for
-// countdown accuracy). This is ambient "is real time still moving" context
-// in the shell strip, not driving any authoritative timer, so reusing the
-// Stage-scoped tick singleton (lib/display-engine/use-display-timer.ts)
-// here would pull Stage-only machinery into a Console component for a
-// single header readout — a self-contained interval is cheap enough not
-// to need sharing.
-//
-// useSyncExternalStore, not useState+useEffect: a client component still
-// renders once on the server during SSR, so seeding state with `new
-// Date()` produces a real hydration mismatch (the server's timestamp and
-// the client's first-render timestamp are never the same second). The
-// null server snapshot means the clock renders nothing until mount, then
-// ticks — same pattern already established for every Stage display clock.
-let tickNow: number | null = null;
-let tickInterval: ReturnType<typeof setInterval> | null = null;
-const listeners = new Set<() => void>();
-
-function subscribe(callback: () => void) {
-  if (tickInterval === null) {
-    tickNow = Date.now();
-    tickInterval = setInterval(() => {
-      tickNow = Date.now();
-      for (const l of listeners) l();
-    }, 1000);
-  }
-  listeners.add(callback);
-  return () => {
-    listeners.delete(callback);
-    if (listeners.size === 0 && tickInterval !== null) {
-      clearInterval(tickInterval);
-      tickInterval = null;
-      tickNow = null;
-    }
-  };
+// Shell clock readout for Console surfaces. KF-003: it reads the same shared server-time reference as the live countdowns
+// (lib/time-reference), so the header clock can't contradict the cue timer on a device whose wall clock is wrong. The time ENGINE is
+// untouched; only the formatting follows the event: its time zone and 12/24-hour choice (the same context Settings and Plan use),
+// with the zone named when the event's zone is not this device's. With no event zone it is this device's time, and says so. Renders
+// nothing on the server and the first client render, so hydration matches, then ticks with the shared reference.
+export interface ClockReadout {
+  time: string;
+  /** Short zone name (e.g. "PDT") when the event has its own zone; otherwise null. */
+  zone: string | null;
+  basis: "event" | "device";
+  /** Human sentence for a tooltip. */
+  describe: string;
 }
 
-function getSnapshot() {
-  return tickNow;
+function validZone(z: string | undefined): string | undefined {
+  if (!z) return undefined;
+  try { new Intl.DateTimeFormat("en-US", { timeZone: z }); return z; } catch { return undefined; }
 }
 
-function getServerSnapshot() {
-  return null;
+export function useClockReadout(): ClockReadout | null {
+  const clock = useLiveClock();
+  const { timezone, timeFormat } = useEventClock();
+  const zone = validZone(timezone);
+  const fmt = useMemo(
+    () => new Intl.DateTimeFormat(undefined, { timeZone: zone, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: timeFormat === "24h" ? "h23" : "h12" }),
+    [zone, timeFormat]
+  );
+  const zoneFmt = useMemo(() => (zone ? new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "short" }) : null), [zone]);
+  if (!clock) return null;
+  const date = new Date(clock.nowMs);
+  const time = fmt.format(date);
+  if (!zone || !zoneFmt) return { time, zone: null, basis: "device", describe: "Time on this device" };
+  const name = zoneFmt.formatToParts(date).find((p) => p.type === "timeZoneName")?.value ?? zone;
+  return { time, zone: name, basis: "event", describe: `Event time (${zone})` };
 }
 
 export function useClock(): string {
-  const now = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-  if (now === null) return "";
-  return new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return useClockReadout()?.time ?? "";
 }

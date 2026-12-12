@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { SHARE_LINK_EVIDENCE_NOTE } from "@/lib/domain/recipient-evidence";
 import { Copy, Link2, Plus, QrCode as QrCodeIcon, Trash2 } from "lucide-react";
 import { Panel } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -13,6 +15,7 @@ import { useToast } from "@/components/ui/toast";
 import { DISPLAY_TYPES } from "@/lib/display-engine/types";
 import { formatTvCode } from "@/lib/tv-code";
 import { QrCode } from "./qr-code";
+import { SharePreview } from "./share-preview";
 
 interface ShareLink {
   id: string;
@@ -25,6 +28,8 @@ interface ShareLink {
   expires_at: string;
   revoked_at: string | null;
   last_used_at: string | null;
+  /** "backstage" links also show presenter contacts on the Green Room screen. Absent = public. */
+  audience?: string | null;
 }
 
 const EXPIRY_OPTIONS = [
@@ -87,8 +92,10 @@ export function ShareLinkPanel({
   const [now, setNow] = useState(() => Date.now());
   const [expiryDays, setExpiryDays] = useState("7");
   const [creating, setCreating] = useState(false);
+  const [backstage, setBackstage] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<ShareLink | null>(null);
   const [revoking, setRevoking] = useState(false);
+  const [previewFor, setPreviewFor] = useState<ShareLink | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   // Which direct-screen route (if any) has its QR revealed inline. Reset
   // whenever the containing link collapses, since only one link is expanded
@@ -114,7 +121,7 @@ export function ShareLinkPanel({
       const res = await fetch("/api/share-links", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ eventId, expiresInDays: Number(expiryDays) }),
+        body: JSON.stringify({ eventId, expiresInDays: Number(expiryDays), audience: backstage ? "backstage" : "public" }),
       });
       const data: { ok: boolean; link?: ShareLink; error?: string } = await res.json();
       if (!data.ok || !data.link) {
@@ -200,7 +207,7 @@ export function ShareLinkPanel({
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <p className="text-console-meta text-muted-2 flex-1 min-w-[16rem]">
           Anyone who opens the link picks a screen (General, AV, Green Room, Presenter) and sees a live, read-only
-          view. No account needed.
+          view. No account needed. {SHARE_LINK_EVIDENCE_NOTE}
         </p>
         <div className="flex items-center gap-2 shrink-0">
           <Select value={expiryDays} onChange={setExpiryDays} options={EXPIRY_OPTIONS} className="w-28" aria-label="Link expiry" />
@@ -209,6 +216,17 @@ export function ShareLinkPanel({
             Generate Link
           </Button>
         </div>
+      </div>
+
+      <div className="mt-3">
+        <Checkbox
+          checked={backstage}
+          onChange={setBackstage}
+          label="Backstage link: the Green Room screen also shows presenters' phone numbers"
+        />
+        <p className="text-console-meta text-muted-2 mt-1">
+          Leave this off for TVs the audience can see. Phone numbers are never sent to a normal link, whichever screen it opens.
+        </p>
       </div>
 
       <div className="mt-5 flex flex-col gap-2">
@@ -239,6 +257,7 @@ export function ShareLinkPanel({
                 <span className="min-w-0 flex-1">
                   <span className="block text-console-sm text-primary truncate">
                     {link.label ?? "Display link"}
+                    {link.audience === "backstage" && <span className="ml-2 text-console-meta text-status-orange">Backstage</span>}
                   </span>
                   <span className="block text-console-meta text-muted-2 mt-0.5">
                     Created {formatDate(link.created_at)} · Expires {formatDate(link.expires_at)}
@@ -299,7 +318,10 @@ export function ShareLinkPanel({
                             </p>
                           </div>
                         )}
-                        <div>
+                        <div className="flex gap-2 flex-wrap">
+                          <Button variant="secondary" size="sm" onClick={() => setPreviewFor(link)}>
+                            What this link shows…
+                          </Button>
                           <Button variant="danger" size="sm" onClick={() => setRevokeTarget(link)}>
                             <Trash2 className="h-3.5 w-3.5" strokeWidth={2} />
                             Revoke
@@ -375,6 +397,7 @@ export function ShareLinkPanel({
           replacement link is the same two clicks this one took, so the
           copy says that plainly instead of matching event-delete's
           "permanently destroyed" register. */}
+      <SharePreview linkId={previewFor?.id ?? null} label={previewFor?.label ?? "Display link"} onClose={() => setPreviewFor(null)} />
       <ConfirmDialog
         open={revokeTarget !== null}
         title="Revoke this link?"

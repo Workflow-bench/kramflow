@@ -3,6 +3,8 @@
 import { useWakeLock } from "@/lib/display-engine/use-fullscreen";
 import { ConnectionBadge, type ConnectionBadgeStatus } from "@/components/ui/connection-badge";
 import { cn } from "@/lib/utils";
+import { describeOutputBasis, freshnessOf, type OutputBasis } from "@/lib/output-status";
+import { useEffect, useState } from "react";
 
 /**
  * Full-viewport shell for every Display Engine surface — full-bleed, fixed
@@ -14,6 +16,7 @@ export function DisplayShell({
   wakeLockEnabled = true,
   connectionStatus,
   lastUpdatedAt,
+  output,
 }: {
   children: React.ReactNode;
   className?: string;
@@ -26,6 +29,8 @@ export function DisplayShell({
   connectionStatus?: ConnectionBadgeStatus;
   /** Passed straight through to ConnectionBadge — see its own doc comment. */
   lastUpdatedAt?: number | null;
+  /** Which plan version and run this output follows (KF-240). Omit only for a surface with no such concept. */
+  output?: OutputBasis | null;
 }) {
   useWakeLock(wakeLockEnabled);
 
@@ -59,6 +64,28 @@ export function DisplayShell({
       <div className="flex-1 min-h-0 flex flex-col justify-start" style={{ padding: "clamp(48px, 4vw, 64px)" }}>
         {children}
       </div>
+      {connectionStatus && output !== undefined && <OutputStatusLine output={output} connectionStatus={connectionStatus} lastUpdatedAt={lastUpdatedAt ?? null} />}
     </main>
+  );
+}
+
+/** A quiet, readable line at the foot of every output: the plan version it follows, and how old what it shows is. Text, not colour alone. */
+function OutputStatusLine({ output, connectionStatus, lastUpdatedAt }: { output: OutputBasis | null; connectionStatus: "connected" | "reconnecting" | "disconnected"; lastUpdatedAt: number | null }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 5000);
+    return () => clearInterval(id);
+  }, []);
+  const basis = describeOutputBasis(output);
+  const fresh = freshnessOf(connectionStatus, lastUpdatedAt, now);
+  const attention = basis.tone !== "ok" || fresh.state !== "fresh";
+  return (
+    <footer
+      data-output-status
+      data-output-freshness={fresh.state}
+      className={cn("shrink-0 px-6 pb-3 text-caption", attention ? "text-status-orange" : "text-muted-2")}
+    >
+      {basis.text}. {fresh.text}
+    </footer>
   );
 }

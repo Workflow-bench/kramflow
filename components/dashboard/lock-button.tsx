@@ -13,7 +13,7 @@ export function LockButton() {
       variant="secondary"
       onClick={async () => {
         const ok = await lock();
-        if (!ok) toast.error("Couldn't log out. Try again.");
+        if (!ok) toast.error("Couldn't confirm the log-out. This browser may still be signed in. Try again.");
       }}
     >
       <LogOut className="h-4 w-4" strokeWidth={2} />

@@ -1,55 +1,68 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { computeRemainingSeconds } from "@/lib/timing";
+import { useLiveClock } from "@/lib/time-reference/use-live-clock";
 
-interface CountdownResult {
+export interface CountdownResult {
   remainingSeconds: number;
   fraction: number; // elapsed / total, can exceed 1 on overrun
   isOverrun: boolean;
   label: string; // "mm:ss"
 }
 
-export function useCountdown(
+// Two clock domains (KF-003), kept explicit so they're never mixed:
+//   - useLiveCountdown: for the live show. startedAt/pausedAt are written by
+//     the server, so "now" is the shared server-time reference
+//     (lib/time-reference). Console and Remote use this.
+//   - useLocalCountdown: for local Rehearsal, whose timestamps are produced
+//     by this device's own clock and never leave it. Using server time there
+//     would mix domains, so it keeps the device clock and polls nothing.
+
+/** Pure: elapsed is always (now − startedAt), frozen at pausedAt while on Hold. */
+export function computeCountdown(
+  nowMs: number | null,
   startedAt: string | null,
   durationMinutes: number,
-  pausedAt: string | null = null
+  pausedAt: string | null
 ): CountdownResult {
-  // `now` starts null so the first client render matches the server render
-  // exactly (both show the static duration) — it's only set after mount,
-  // avoiding a hydration mismatch from clock drift between server and client.
-  const [now, setNow] = useState<number | null>(null);
-
-  useEffect(() => {
-    // Interval callback (not the effect body) is what calls setState, so the
-    // first tick lands ~1s after mount — imperceptible for minutes-long cues.
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
-
   const totalSeconds = durationMinutes * 60;
-
-  if (!startedAt || now === null) {
-    return {
-      remainingSeconds: totalSeconds,
-      fraction: 0,
-      isOverrun: false,
-      label: formatDuration(totalSeconds),
-    };
+  if (!startedAt || nowMs === null) {
+    return { remainingSeconds: totalSeconds, fraction: 0, isOverrun: false, label: formatDuration(totalSeconds) };
   }
-
-  // While on hold, freeze the clock at the moment the hold began instead of
-  // the live time, so every display's countdown stops in lockstep.
-  const clockNow = pausedAt ? Date.parse(pausedAt) : now;
-  const elapsedSeconds = Math.max(0, Math.floor((clockNow - Date.parse(startedAt)) / 1000));
-  const remainingSeconds = totalSeconds - elapsedSeconds;
-  const isOverrun = remainingSeconds < 0;
-
+  const remainingSeconds = computeRemainingSeconds(
+    Date.parse(startedAt),
+    durationMinutes,
+    pausedAt ? Date.parse(pausedAt) : null,
+    nowMs
+  );
+  const elapsedSeconds = totalSeconds - remainingSeconds;
   return {
     remainingSeconds,
     fraction: totalSeconds > 0 ? elapsedSeconds / totalSeconds : 0,
-    isOverrun,
+    isOverrun: remainingSeconds < 0,
     label: formatDuration(Math.abs(remainingSeconds)),
   };
+}
+
+/** Live show countdown on the shared server-time reference. */
+export function useLiveCountdown(startedAt: string | null, durationMinutes: number, pausedAt: string | null = null): CountdownResult {
+  // Null on the server and the first client render, so hydration matches
+  // (both show the static duration).
+  const clock = useLiveClock();
+  return computeCountdown(clock?.nowMs ?? null, startedAt, durationMinutes, pausedAt);
+}
+
+/** Local Rehearsal countdown on this device's own clock (its timestamps are local too). */
+export function useLocalCountdown(startedAt: string | null, durationMinutes: number, pausedAt: string | null = null): CountdownResult {
+  const [now, setNow] = useState<number | null>(null);
+  useEffect(() => {
+    // Interval callback (not the effect body) calls setState, so the first
+    // tick lands ~1s after mount — same as before KF-003.
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return computeCountdown(now, startedAt, durationMinutes, pausedAt);
 }
 
 function formatDuration(totalSeconds: number): string {

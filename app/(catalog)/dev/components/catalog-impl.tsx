@@ -18,6 +18,7 @@ import { SectionLabel } from "@/components/ui/section-label";
 import { Card, Panel } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Disclosure } from "@/components/ui/disclosure";
 import { FormField } from "@/components/ui/form-field";
 import { Tooltip } from "@/components/ui/tooltip";
 import { PageHeader } from "@/components/ui/page-header";
@@ -29,6 +30,7 @@ import { Trash2, Pencil, Copy } from "lucide-react";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
+import { SectionNavigation, type SectionNavItem } from "@/components/ui/section-navigation";
 import { Modal } from "@/components/ui/modal";
 import { ConfirmDialog, useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -117,6 +119,33 @@ const CATALOG_SELECT_OPTIONS = [
   { value: "b", label: "Saturday · Morning Session 1 & 2" },
   { value: "c", label: "Saturday · Afternoon Session" },
 ];
+
+
+const NAV_FULL: SectionNavItem[] = [
+  { id: "a", label: "Event Details" },
+  { id: "b", label: "Defaults and ownership" },
+  { id: "c", label: "Auditoriums" },
+  { id: "d", label: "Connections" },
+  { id: "e", label: "External API" },
+  { id: "f", label: "Navigation" },
+  { id: "g", label: "Danger Zone", tone: "danger" },
+];
+const NAV_LONG: SectionNavItem[] = [
+  { id: "a", label: "Annual leadership and volunteer appreciation gathering schedule" },
+  { id: "b", label: "Defaults and ownership" },
+  { id: "c", label: "Short" },
+];
+const NAV_RESTRICTED = NAV_FULL.filter((i) => i.id !== "g" && i.id !== "e");
+
+// A controlled demo cell: the real SectionNavigation with its own selection, synthetic data only.
+function NavDemo({ items, layout, className }: { items: SectionNavItem[]; layout: "list" | "compact"; className: string }) {
+  const [value, setValue] = useState(items[0].id);
+  return (
+    <div className={className}>
+      <SectionNavigation items={items} value={value} onValueChange={setValue} label="Catalog sections" context="Catalog" layout={layout} />
+    </div>
+  );
+}
 
 export function ComponentCatalog() {
   const [inputValue, setInputValue] = useState("");
@@ -335,6 +364,16 @@ export function ComponentCatalog() {
       </Row>
 
       <Row
+        title="Section navigation"
+        description="Secondary navigation for the sections of one screen (Settings), not the event's tools (EventNav). One plain item list; shown as a persistent list from md up and as a one-line chooser below it. Same row states as the EventNav popup (no bar or marker). Guide: docs/SECTION_NAVIGATION.md."
+      >
+        <Swatch label="List, Danger Zone last"><NavDemo items={NAV_FULL} layout="list" className="w-60 rounded-panel border border-line-soft" /></Swatch>
+        <Swatch label="Restricted member (fewer items)"><NavDemo items={NAV_RESTRICTED} layout="list" className="w-60 rounded-panel border border-line-soft" /></Swatch>
+        <Swatch label="Long label wraps"><NavDemo items={NAV_LONG} layout="list" className="w-60 rounded-panel border border-line-soft" /></Swatch>
+        <Swatch label="Compact (phone) menu"><NavDemo items={NAV_FULL} layout="compact" className="w-72" /></Swatch>
+      </Row>
+
+      <Row
         title="Tooltip"
         description="Wraps a single focusable child. MaybeTooltip conditionally applies one only when a `when` condition holds (e.g. explaining why a control is disabled) — previously reimplemented inline in 3 separate files before this existed."
       >
@@ -464,6 +503,19 @@ export function ComponentCatalog() {
         <Checkbox checked={true} onChange={() => {}} label="Checked" />
         <Checkbox checked={false} onChange={() => {}} label="Disabled" disabled />
         <Checkbox checked={true} onChange={() => {}} label="Hidden label (dense row selection)" hideLabel />
+        <Checkbox checked={false} onChange={() => {}} label="Required" description="Always required: a cue can't be saved without it." disabled />
+        <Checkbox checked={checkboxValue} onChange={setCheckboxValue} label="I understand this signs out every device" labelClassName="text-console-sm text-primary" description="With description: announced with the box. The whole label is the target; 44px tall on a coarse pointer." />
+      </Row>
+
+      <Row title="Disclosure" description="The accepted Settings disclosure (Data sources, Deleted auditoriums): native details/summary, the whole summary row is the target with hover, focus ring and a 44px coarse-pointer floor; optional heading, status (stays visible when closed) and one-line description; bordered body. Enter/Space toggle natively.">
+        <div className="w-full max-w-md flex flex-col gap-3">
+          <Disclosure title="Deleted auditoriums (2)" heading="h3" description="A deleted room keeps its identity and can be restored.">
+            <p className="text-console-sm text-muted">Body content.</p>
+          </Disclosure>
+          <Disclosure title="Where records come from" status={<span className="text-status-orange">May be out of date</span>} description="Status beside the title stays visible while closed.">
+            <p className="text-console-sm text-muted">Body content.</p>
+          </Disclosure>
+        </div>
       </Row>
 
       <Row

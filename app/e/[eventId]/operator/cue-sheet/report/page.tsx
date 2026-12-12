@@ -5,17 +5,20 @@ import { ChevronLeft, Printer } from "lucide-react";
 import { useSessions } from "@/lib/use-sessions";
 import { useEventStore } from "@/lib/store";
 import { useEventId } from "@/lib/event-context";
+import { useEventClock } from "@/lib/event-context";
+import { BASELINE_LABEL, VARIANCE_LEGEND, describeVariance } from "@/lib/time-language";
 import { computeSessionTimingReport, formatClockTime, formatMinutes, type ItemVariance } from "@/lib/timing";
 import type { LiveState, Session } from "@/lib/types";
 import { Button, LinkButton } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { closeoutOf, type Closeout } from "@/lib/plan/closeout";
 import { AiReportSummary } from "@/components/operator/ai-report-summary";
 
 const EXCEPTION_LABEL: Record<ItemVariance["exception"], string> = {
   none: "",
-  "in-progress": "in progress",
-  "not-reached": "not yet reached",
-  skipped: "never run",
+  "in-progress": "In progress",
+  "not-reached": "Not started",
+  skipped: "Skipped",
   interrupted: "interrupted",
 };
 
@@ -42,6 +45,20 @@ export default function TimingReportPage() {
   const sessions = useSessions();
   const { state } = useEventStore();
   const [eventName, setEventName] = useState("");
+  const [generatedAt] = useState(() => {
+    const d = new Date();
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return `${d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} (${tz})`;
+  });
+
+  const [closeout, setCloseout] = useState<Closeout | "off" | "error" | null>(null);
+  useEffect(() => {
+    let alive = true;
+    Promise.all(["incident", "exception", "rehearsal_note"].map((k) => fetch(`/api/events/${eventId}/records?kind=${k}`, { cache: "no-store" }).then((r) => r.json())))
+      .then((all) => { if (!alive) return; if (all.some((d) => !d.ok)) return setCloseout("error"); if (all.every((d) => d.enabled === false)) return setCloseout("off"); setCloseout(closeoutOf(all.flatMap((d) => d.records ?? []))); })
+      .catch(() => alive && setCloseout("error"));
+    return () => { alive = false; };
+  }, [eventId]);
 
   useEffect(() => {
     fetch(`/api/events/${eventId}`)
@@ -65,7 +82,15 @@ export default function TimingReportPage() {
 
       <div className="max-w-3xl mx-auto px-6 py-8 print:p-0 print:max-w-none">
         <h1 className="text-2xl font-semibold">{eventName || "Timing Report"}</h1>
-        <p className="text-neutral-500 text-sm mt-1">Planned vs. actual: one section per session, most recent run only.</p>
+        <p className="text-neutral-500 text-sm mt-1">
+          Show report · planned vs. actual, most recent run of each session · generated {generatedAt}.
+        </p>
+        {/* Review 14: the sign convention is stated once, up front, so a
+            printed "+5m" can't be read either way. */}
+        <p className="text-neutral-500 text-sm mt-1">
+          Variance = actual − planned. <span className="text-orange-700">+ over</span> means it ran long;{" "}
+          <span className="text-blue-700">− under</span> means it ran short.
+        </p>
 
         {sessions.length === 0 && <p className="mt-4 text-neutral-500">No sessions to report on yet.</p>}
 
@@ -79,13 +104,30 @@ export default function TimingReportPage() {
             isFirst={sessionIndex === 0}
           />
         ))}
+
+        <section className="mt-10 print:break-before-page" aria-label="Closeout" data-closeout>
+          <h2 className="text-lg font-medium border-b border-neutral-300 pb-1.5">Closeout</h2>
+          {closeout === null && <p className="mt-3 text-sm text-neutral-500">Loading…</p>}
+          {closeout === "error" && <p className="mt-3 text-sm text-red-700" role="alert">Couldn&apos;t read the incidents and exceptions. That is not &ldquo;none&rdquo;.</p>}
+          {closeout === "off" && <p className="mt-3 text-sm text-neutral-500">Incidents and exceptions aren&apos;t enabled on this database, so none were kept.</p>}
+          {closeout && closeout !== "off" && closeout !== "error" && (closeout.empty ? <p className="mt-3 text-sm text-neutral-500">Nothing was recorded. That does not mean nothing happened.</p> : (
+            <div className="mt-3 text-sm">
+              {closeout.incidents.length > 0 && <><h3 className="font-medium">Incidents</h3><ul className="list-disc pl-5">{closeout.incidents.map((i) => <li key={i.id}>{i.severity.toUpperCase()} — {i.summary}</li>)}</ul></>}
+              {closeout.openExceptions.length > 0 && <><h3 className="mt-3 font-medium text-orange-700">Still open</h3><ul className="list-disc pl-5">{closeout.openExceptions.map((e) => <li key={e.id}>{e.summary} ({e.state})</li>)}</ul></>}
+              {closeout.closedExceptions.length > 0 && <><h3 className="mt-3 font-medium">Closed</h3><ul className="list-disc pl-5">{closeout.closedExceptions.map((e) => <li key={e.id}>{e.summary}</li>)}</ul></>}
+              {closeout.openRehearsalNotes.length > 0 && <><h3 className="mt-3 font-medium">Rehearsal notes not resolved</h3><ul className="list-disc pl-5">{closeout.openRehearsalNotes.map((n) => <li key={n.id}>{n.note}</li>)}</ul></>}
+            </div>
+          ))}
+        </section>
       </div>
     </main>
   );
 }
 
 function SessionReportSection({ session, state, isFirst }: { session: Session; state: LiveState; isFirst: boolean }) {
-  const report = computeSessionTimingReport(session, state);
+  const { timezone: tz, timeFormat } = useEventClock();
+  const clock = (iso: string) => formatClockTime(iso, { tz, format: timeFormat });
+  const report = computeSessionTimingReport(session, state, tz);
   const hasRun = report.actualStart !== null;
   const isFinished = report.isFinished;
   // A resetSession leaves item_actuals in place (real timing history) but
@@ -140,17 +182,22 @@ function SessionReportSection({ session, state, isFirst }: { session: Session; s
               label="Ran"
               value={
                 report.actualStart && isFinished && report.actualFinish
-                  ? `${formatClockTime(report.actualStart)} – ${formatClockTime(report.actualFinish)}`
+                  ? `${clock(report.actualStart)} – ${clock(report.actualFinish)}`
                   : report.actualStart
-                    ? `${formatClockTime(report.actualStart)} – ${wasReset ? "not completed" : "in progress"}`
+                    ? `${clock(report.actualStart)} – ${wasReset ? "not completed" : "in progress"}`
                     : "—"
               }
             />
             <Stat
-              label="Completed items"
+              label="Cues completed"
               value={`${report.items.filter((i) => i.exception === "none").length}/${report.items.length}`}
             />
           </div>
+
+          {/* What the numbers are measured against, and what the sign means (KF-096/097). */}
+          <p className="mt-4 text-xs text-neutral-500">
+            Planned = {BASELINE_LABEL.planned}. Actual = {BASELINE_LABEL.actual}. {VARIANCE_LEGEND}
+          </p>
 
           {/* TIMING OUTCOME */}
           <div className="mt-5 flex flex-wrap gap-x-8 gap-y-2 text-sm">
@@ -162,10 +209,10 @@ function SessionReportSection({ session, state, isFirst }: { session: Session; s
 
           {/* ITEM-BY-ITEM VARIANCE */}
           <table className="w-full mt-5 text-sm border-collapse">
-            <thead>
+            <thead className="[display:table-header-group]">
               <tr className="text-left text-neutral-500 border-b border-neutral-300">
                 <th className="py-1.5 pr-2 font-normal w-8">#</th>
-                <th className="py-1.5 pr-2 font-normal">Item</th>
+                <th className="py-1.5 pr-2 font-normal">Cue</th>
                 <th className="py-1.5 pr-2 font-normal w-16 text-right">Planned</th>
                 <th className="py-1.5 pr-2 font-normal w-16 text-right">Actual</th>
                 <th className="py-1.5 pr-2 font-normal w-24 text-right">Variance</th>
@@ -183,13 +230,12 @@ function SessionReportSection({ session, state, isFirst }: { session: Session; s
                     {item.plannedMinutes > 0 ? `${item.plannedMinutes}m` : "—"}
                   </td>
                   <td className="py-1.5 pr-2 tabular-nums text-neutral-500 text-right">
-                    {item.actualMinutes !== null ? `${item.actualMinutes}m` : "—"}
+                    {item.actualMinutes !== null ? `${item.actualMinutes}m` : <span className="text-neutral-400">—</span>}
                   </td>
                   <td className="py-1.5 pr-2 tabular-nums text-right">
                     {item.varianceMinutes !== null ? (
                       <span className={cn(item.varianceMinutes > 0 ? "text-orange-700" : item.varianceMinutes < 0 ? "text-blue-700" : "text-neutral-400")}>
-                        {item.varianceMinutes > 0 ? "+" : ""}
-                        {item.varianceMinutes}m {item.varianceMinutes > 0 ? "over" : item.varianceMinutes < 0 ? "under" : ""}
+                        {describeVariance(item.varianceMinutes, "duration")}
                       </span>
                     ) : (
                       <span className="text-neutral-400">{EXCEPTION_LABEL[item.exception]}</span>
@@ -243,12 +289,11 @@ function VarianceStat({ label, minutes }: { label: string; minutes: number | nul
       </p>
     );
   }
-  const word = minutes > 0 ? "late" : minutes < 0 ? "early" : "on time";
   return (
     <p>
       <span className="text-neutral-500">{label}:</span>{" "}
       <span className={minutes > 0 ? "text-orange-700" : minutes < 0 ? "text-blue-700" : "text-neutral-700"}>
-        {minutes === 0 ? "On time" : `${Math.abs(minutes)}m ${word}`}
+        {describeVariance(minutes, "clock")}
       </span>
     </p>
   );
@@ -268,8 +313,7 @@ function BiggestVariance({ label, items, direction }: { label: string; items: It
     <p>
       <span className="text-neutral-500">{label}:</span>{" "}
       <span className={direction === "over" ? "text-orange-700" : "text-blue-700"}>
-        {worst.program.title} ({worst.varianceMinutes! > 0 ? "+" : ""}
-        {worst.varianceMinutes}m)
+        {worst.program.title} ({describeVariance(worst.varianceMinutes!, "duration")})
       </span>
     </p>
   );

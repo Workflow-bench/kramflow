@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
+import { crossSiteRefusal } from "@/lib/cross-site";
 
 // Next.js 16 renamed `middleware.ts` to `proxy.ts` (same runtime, same
 // purpose — see AGENTS.md: this codebase runs a version of Next.js with
@@ -38,6 +39,10 @@ const DISPLAY_ROUTES = ["/general", "/av", "/green-room", "/presenter"];
 
 export async function proxy(request: NextRequest) {
   const { pathname, searchParams } = request.nextUrl;
+
+  // A state-changing API request made by another site's page is refused before anything else runs (lib/cross-site.ts).
+  const refusal = crossSiteRefusal({ method: request.method, pathname, host: request.headers.get("host"), origin: request.headers.get("origin"), secFetchSite: request.headers.get("sec-fetch-site") });
+  if (refusal) return NextResponse.json({ ok: false, code: refusal, error: "This request came from another site and was refused. Nothing was changed." }, { status: 403 });
 
   let response = NextResponse.next({ request });
 

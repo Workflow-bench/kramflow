@@ -40,7 +40,8 @@ function tableFor(table: string) {
     return {
       select: () => ({
         eq: () => ({
-          eq: () => ({ maybeSingle: async () => ({ data: collaborator, error: null }) }),
+          // membership lookup: .eq(event).eq(user).eq(status "accepted"); these rows are accepted members
+          eq: () => ({ eq: (column: string, value: unknown) => ({ maybeSingle: async () => ({ data: column === "status" && value === "accepted" ? collaborator : null, error: null }) }) }),
         }),
       }),
     };

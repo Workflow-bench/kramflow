@@ -1,0 +1,4 @@
+import type { StoredArming, StoredPairing } from "@/lib/server/control-state";
+// The canonical JSON the control routes answer with (kept out of the route files, which may only export route handlers).
+export const armingJson = (a: StoredArming) => ({ id: a.id, eventId: a.eventId, showId: a.showId, runId: a.runId, issueVersion: a.issueVersion, commands: a.commands, armedAtMs: a.armedAtMs, expiresAtMs: a.expiresAtMs, disarmedAtMs: a.disarmedAtMs, disarmReason: a.disarmReason, epoch: a.epoch, attemptId: a.attemptId });
+export const pairingJson = (p: StoredPairing, nowMs: number) => ({ id: p.id, eventId: p.eventId, label: p.label, createdAtMs: p.createdAtMs, expiresAtMs: p.expiresAtMs, usedAtMs: p.usedAtMs, revokedAtMs: p.revokedAtMs, version: p.version, attemptId: p.attemptId, state: p.usedAtMs !== null ? "used" : p.revokedAtMs !== null ? "revoked" : nowMs >= p.expiresAtMs ? "expired" : "pending" });

@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
+import { auditoriumRefusal, isAuditoriumViolation, auditoriumViolationResponse } from "@/lib/server/auditorium-guard";
 import { requireEventAccess } from "@/lib/server/require-event-access";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { logActivityAs } from "@/lib/server/activity-log";
 import { programInputSchema, toProgramRow } from "@/lib/validation/program";
-import { mapProgramRow, mapPartitionRow } from "@/lib/data/sessions";
+import { mapProgramRow, mapPartitionRow, applyContactDelivery } from "@/lib/data/sessions";
+import { contactDelivery } from "@/lib/server/data-scope";
 import { computeScheduledTimes } from "@/lib/schedule";
+import { requiredFieldRefusal } from "@/lib/server/cue-form-policy";
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
@@ -35,6 +38,8 @@ export async function GET(request: Request) {
   }
 
   const rows = data ?? [];
+  // A viewer's cue list never carries the presenter contact (inventory KF-287); editors and owners get it.
+  await applyContactDelivery(supabase, auth.eventId, rows as { id: string; presenter_contact: string | null }[], contactDelivery({ kind: "member", role: auth.role }));
   const partitions = (partitionRows ?? []).map(mapPartitionRow);
   const partitionById = new Map(partitions.map((p) => [p.id, p]));
   const byPartition = new Map<string, ReturnType<typeof mapProgramRow>[]>();
@@ -78,6 +83,11 @@ export async function POST(request: Request) {
   }
 
   const supabase = supabaseAdmin();
+  const roomRefusal = await auditoriumRefusal(supabase, auth.eventId, parsed.data.auditoriumId);
+  if (roomRefusal) return roomRefusal;
+  // Settings 05: this event's own required fields (a saved custom Form fields definition) apply to a new cue.
+  const requiredRefusal = await requiredFieldRefusal(supabase, auth.eventId, parsed.data as Record<string, unknown>);
+  if (requiredRefusal) return requiredRefusal;
   const row = toProgramRow(parsed.data);
 
   // insert_program_into_partition (supabase/schema.sql) computes the
@@ -116,6 +126,7 @@ export async function POST(request: Request) {
     p_time_is_computed: row.time_is_computed ?? false,
   });
   if (error) {
+    if (isAuditoriumViolation(error)) return auditoriumViolationResponse(error);
     console.error(error);
     return NextResponse.json({ ok: false, error: "Something went wrong. Try again." }, { status: 500 });
   }

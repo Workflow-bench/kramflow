@@ -1,0 +1,34 @@
+-- NOT RUN. Isolated database ONLY (never shared or hosted data). Two-session regression for the R1 F3 atomic functions in
+-- 20261102090000_p2_editorial.sql (ops_acquire_lock, ops_release_lock) and 20261103090000_p2_ops_records.sql (ops_claim_exclusive).
+-- The application tests run a MODEL of these functions in one process; only this script, run with two real sessions, shows Postgres serialises them.
+--
+-- Setup (either session, then commit):
+--   insert into events (id, name, owner_id) values ('00000000-0000-0000-0000-0000000000e1', 'T', gen_random_uuid());
+--   insert into requirements (id, event_id, quantity, ...) values ('00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000e1', 1, ...);   -- fill the NOT NULL columns of your schema
+--   insert into ops_records (id, event_id, kind, data, state, version, created_by) values
+--     ('00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000e1', 'assignment_offer', '{"person":"A","role":"R","requirementId":"req-1"}', 'offered', 1, null),
+--     ('00000000-0000-0000-0000-0000000000b2', '00000000-0000-0000-0000-0000000000e1', 'assignment_offer', '{"person":"B","role":"R","requirementId":"req-1"}', 'offered', 1, null);
+--
+-- TEST 1  one seat, two sessions (expect: exactly one `ok`, the other `full`; one accepted row)
+--   S1: begin; select ops_claim_exclusive('00000000-0000-0000-0000-0000000000e1','00000000-0000-0000-0000-0000000000b1',1,'accepted',null,'assignment_offer','requirementId','req-1',1,array['accepted','confirmed'],null);   -- do NOT commit yet
+--   S2: begin; select ops_claim_exclusive('00000000-0000-0000-0000-0000000000e1','00000000-0000-0000-0000-0000000000b2',1,'accepted',null,'assignment_offer','requirementId','req-1',1,array['accepted','confirmed'],null);   -- must BLOCK on S1's advisory lock
+--   S1: commit;   -- S2 now returns {"status":"full"}
+--   S2: commit;
+--   check: select count(*) from ops_records where kind='assignment_offer' and state='accepted';   -- expect 1
+--
+-- TEST 2  one lock, two sessions (expect: exactly one `acquired`, the other `held`; one program_locks row)
+--   S1: begin; select ops_acquire_lock('00000000-0000-0000-0000-0000000000e1','00000000-0000-0000-0000-0000000000c1',gen_random_uuid(),'A','editing cue',now(),now()+interval '10 minutes',25);   -- no commit
+--   S2: begin; select ops_acquire_lock(... same program, another user ...);   -- must BLOCK
+--   S1: commit;   S2 returns {"status":"held",...};  S2: commit;
+--
+-- TEST 3  release is fenced (expect `changed`, and the newer holder's lock still exists)
+--   S1: select created_at, owner_user_id from program_locks where program_id = '...c1';     -- inspect (holder A)
+--   S2: delete from program_locks where program_id = '...c1'; select ops_acquire_lock(... as user B ...);   -- B takes it after A's expiry/force-unlock
+--   S1: select ops_release_lock('...e1','...c1', <A's user>, <the created_at S1 inspected>);   -- expect {"status":"changed","lock":{... B ...}}
+--   check: select owner_user_id from program_locks where program_id = '...c1';   -- expect B
+--
+-- TEST 4  the functions are not callable by anon or authenticated:
+--   set role authenticated; select ops_claim_exclusive(...);   -- expect: permission denied
+--   set role anon;          select ops_acquire_lock(...);      -- expect: permission denied
+--
+-- Clean up the setup rows afterwards.

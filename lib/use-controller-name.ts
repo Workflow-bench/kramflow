@@ -3,9 +3,14 @@
 import { useEffect, useId, useState } from "react";
 import type { RealtimePostgresChangesPayload } from "@supabase/supabase-js";
 import { supabaseBrowser, realtimeReady } from "./supabase/client";
+import { holderFromLog } from "./control-authority";
 
-// "Who currently has control" resolves from activity_log's actor_name on
-// the most recent claimControl row for this event, not from a column on
+// "Who currently has control" resolves from activity_log's actor_name, but ONLY from a claim row whose
+// device marker names the CURRENT holder's exact device id (see lib/control-authority.ts holderFromLog).
+// The name of whoever claimed most recently is not necessarily the name of the current holder (a hand-off
+// moves the lease without a claim by the new holder), so an unmarked or mismatched row yields null: the
+// caller shows "another operator", never a wrong name. The id itself lives on live_state, not the name:
+// "Who currently has control" is not a column on
 // live_state itself — live_state is publicly readable by no-login TV
 // displays, so it deliberately carries only the anonymous per-tab
 // controllerId (see migration-pilot-readiness-v2.sql). activity_log is
@@ -17,10 +22,9 @@ export function useControllerName(eventId: string, controllerId: string | null):
   // is handled by the `controllerId ? name : null` return instead of a
   // synchronous reset here.
   const [name, setName] = useState<string | null>(null);
-  // Per-instance topic: supabase-js returns the same channel object for a
-  // repeated topic, so a second mounted consumer (ControlsPanel and the
-  // session picker both resolve the holder's name) used to throw "cannot
-  // add postgres_changes callbacks ... after subscribe()".
+  // Per-instance topic (PR #71): supabase-js returns the same channel object for a repeated topic, so a second mounted
+  // consumer (Controls and the session picker both resolve the holder's name) threw "cannot add postgres_changes callbacks
+  // after subscribe()", and one consumer's cleanup removed the other's channel.
   const instanceId = useId();
 
   useEffect(() => {
@@ -33,13 +37,13 @@ export function useControllerName(eventId: string, controllerId: string | null):
     async function load() {
       const { data } = await client
         .from("activity_log")
-        .select("actor_name")
+        .select("action, detail, actor_name")
         .eq("event_id", eventId)
-        .eq("action", "claimControl")
+        .in("action", ["claimControl", "handoffControl", "requestControl", "releaseControl"])
         .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      if (!cancelled) setName((data as { actor_name: string | null } | null)?.actor_name ?? null);
+        .limit(30);
+      const holder = holderFromLog((data ?? []) as { action: string; detail: string | null; actor_name: string | null }[], controllerId);
+      if (!cancelled) setName(holder.bound ? holder.name : null);
     }
     load();
 
@@ -57,8 +61,9 @@ export function useControllerName(eventId: string, controllerId: string | null):
           "postgres_changes",
           { event: "INSERT", schema: "public", table: "activity_log", filter: `event_id=eq.${eventId}` },
           (payload: RealtimePostgresChangesPayload<{ action: string; actor_name: string | null }>) => {
-            const row = payload.new as { action: string; actor_name: string | null };
-            if (row.action === "claimControl" && !cancelled) setName(row.actor_name ?? null);
+            const row = payload.new as { action: string };
+            // Any lease-changing row: re-read, so the name always matches the device that holds it now.
+            if (["claimControl", "handoffControl", "requestControl", "releaseControl"].includes(row.action) && !cancelled) void load();
           }
         )
         .subscribe();

@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import { AlertTriangle, Copy, Send, Sparkles, Star, Trash2, X } from "lucide-react";
 import { useIsOwner } from "@/lib/event-context";
 import { EventShellHeader } from "@/components/operator/event-shell-header";
-import { useDisplayEngine, useTransportStatus } from "@/lib/display-engine/store";
+import { useDisplayEngine, useTransportStatus, targetMatchesDisplay } from "@/lib/display-engine/store";
 import { getDisplayStatus, type DisplayHealth } from "@/lib/display-engine/use-register-display";
 import type { TransportStatus } from "@/lib/display-engine/transport";
 import {
@@ -33,6 +33,7 @@ import { ConfirmDialog, useConfirmDialog } from "@/components/ui/confirm-dialog"
 import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { useAiEnabled } from "@/lib/use-ai-enabled";
+import { AiAvailabilityNote, AiOwnerOnlyNote } from "@/components/operator/ai-availability-note";
 import { useAlertDraft } from "@/components/operator/use-alert-draft";
 
 const PRIORITY_OPTIONS = [
@@ -135,6 +136,14 @@ export default function BroadcastCenterPage() {
   }, [engine.registry]);
 
   const [draft, setDraft] = useState<BroadcastDraft>(EMPTY_DRAFT);
+  // Review F4: the Send button itself names its destination, so a wrong
+  // target or an unreachable screen is visible at the moment of commit.
+  const sendDestination = useMemo(() => {
+    const matched = Object.values(engine.registry).filter((d) => targetMatchesDisplay(draft.target, d, engine.groups));
+    const offline = matched.filter((d) => getDisplayStatus(d, Date.now()) === "offline").length;
+    const noun = `${matched.length} display${matched.length === 1 ? "" : "s"}`;
+    return offline > 0 ? `${noun} · ${offline} offline` : noun;
+  }, [engine.registry, engine.groups, draft.target]);
   const aiEnabled = useAiEnabled();
   const { draft: requestAiDraft, drafting: aiDrafting } = useAlertDraft();
   const [aiInstruction, setAiInstruction] = useState("");
@@ -439,7 +448,8 @@ export default function BroadcastCenterPage() {
               <SectionLabel>Compose</SectionLabel>
               <div className="mt-4 flex flex-col gap-5">
                 <div className="flex flex-col gap-4">
-                  {aiEnabled && (
+                  {aiEnabled && readOnly && <AiOwnerOnlyNote what="AI drafting" />}
+                  {aiEnabled && !readOnly && (
                     <FormField label="Draft with AI">
                       <div className="flex gap-2">
                         <Input
@@ -467,6 +477,7 @@ export default function BroadcastCenterPage() {
                       </div>
                     </FormField>
                   )}
+                  {!aiEnabled && <AiAvailabilityNote what="AI drafting" />}
                   <FormField label="Title">
                     <Input
                       value={draft.title}
@@ -547,6 +558,13 @@ export default function BroadcastCenterPage() {
                   <TargetHealthSummary target={draft.target} registry={engine.registry} groups={engine.groups} />
                 </div>
 
+                {draft.type === "emergency" && (
+                  <div role="note" className="rounded-control border border-status-red/50 px-3 py-2 text-console-sm text-muted" data-emergency-rules>
+                    <p className="text-primary"><strong>Operational message only.</strong> This is not a substitute for the venue&apos;s certified emergency system. If people are in danger, use that system first.</p>
+                    <p className="mt-1">It goes to the screens chosen above (see which are online). It stays up until it expires, is dismissed, or is replaced by a newer emergency message, which takes its place on every screen it reached. A screen that is offline will not show it until it reconnects.</p>
+                  </div>
+                )}
+
                 <div className="flex flex-col gap-4 pt-1 border-t border-line-soft">
                   <SectionLabel className="mt-3">Severity</SectionLabel>
                   <div className="grid grid-cols-2 gap-4">
@@ -576,6 +594,29 @@ export default function BroadcastCenterPage() {
                       />
                     </FormField>
                   </div>
+                </div>
+
+                {/* Review F4: routine messages need what/who/severity only.
+                    Timing, persistence, scheduling and icon stay one click
+                    away, opened automatically if a draft already uses them. */}
+                <details
+                  className="group pt-1 border-t border-line-soft"
+                  open={
+                    scheduleEnabled ||
+                    draft.persistent ||
+                    draft.acknowledgementRequired ||
+                    draft.expiresInMinutes != null ||
+                    draft.durationSeconds != null ||
+                    !!draft.icon ||
+                    undefined
+                  }
+                >
+                  <summary className="mt-3 flex items-center justify-between cursor-pointer list-none rounded-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+                    <SectionLabel>Timing, persistence &amp; schedule</SectionLabel>
+                    <span className="text-console-meta text-muted-2 group-open:hidden">Show</span>
+                    <span className="text-console-meta text-muted-2 hidden group-open:inline">Hide</span>
+                  </summary>
+                <div className="flex flex-col gap-4 mt-4">
                   <FormField label="Icon (optional)">
                     <Input
                       value={draft.icon ?? ""}
@@ -584,10 +625,6 @@ export default function BroadcastCenterPage() {
                       className="max-w-40"
                     />
                   </FormField>
-                </div>
-
-                <div className="flex flex-col gap-4 pt-1 border-t border-line-soft">
-                  <SectionLabel className="mt-3">Duration &amp; Persistence</SectionLabel>
                   <div className="grid grid-cols-2 gap-4">
                     <FormField label="Expires in (min)">
                       <Input
@@ -639,6 +676,7 @@ export default function BroadcastCenterPage() {
                     )}
                   </div>
                 </div>
+                </details>
 
                 {/* Preview — the same styling BroadcastOverlay itself renders
                     with (BROADCAST_TYPE_META), not a separately-invented
@@ -689,7 +727,7 @@ export default function BroadcastCenterPage() {
                       loading={sending}
                     >
                       <Send className="h-4 w-4" strokeWidth={2} />
-                      {isScheduling ? "Schedule" : "Send Now"}
+                      {isScheduling ? `Schedule for ${sendDestination}` : `Send to ${sendDestination}`}
                     </Button>
                   </MaybeTooltip>
                   <Button

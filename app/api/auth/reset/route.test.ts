@@ -83,4 +83,10 @@ describe("POST /api/auth/reset", () => {
     expect(resetPasswordForEmail).not.toHaveBeenCalled();
     expect(reserveAttempt).toHaveBeenCalledWith("reset", "203.0.113.7", expect.any(Object), expect.any(Number));
   });
+  it("sends no reset email when the limiter store cannot answer (503, not fail-open)", async () => {
+    reserveAttempt.mockResolvedValueOnce({ allowed: true, retryAfterSeconds: 0, unavailable: true });
+    const res = await POST(req({ email: "owner@example.com" }));
+    expect(res.status).toBe(503);
+    expect(resetPasswordForEmail).not.toHaveBeenCalled();
+  });
 });

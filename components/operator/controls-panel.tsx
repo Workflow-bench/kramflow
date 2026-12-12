@@ -2,24 +2,38 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, Pause, Play, Square, ChevronRight, HelpCircle } from "lucide-react";
-import { useEventStore } from "@/lib/store";
+import { getLastActionOutcome, useConnectionStatus, useEventStore, useExecutionEvidence, useLiveStateKnown, useOfflineStopped, useSyncHealth, useUnresolvedCommands } from "@/lib/store";
+import { useSessionsRefreshError } from "@/lib/use-sessions";
+import { degradedState } from "@/lib/degraded-policy";
+import { DegradedBanner } from "./degraded-banner";
+import { useControlAuthority } from "@/lib/use-control-authority";
 import { useDisplayEngine } from "@/lib/display-engine/store";
 import { useKeyboardShortcuts } from "@/lib/display-engine/use-keyboard-shortcuts";
 import { useControlLock } from "@/lib/use-control-lock";
 import { useControllerName } from "@/lib/use-controller-name";
-import { useEventRole, useEventId, useIsOwner } from "@/lib/event-context";
+import { useCan, useEventId } from "@/lib/event-context";
+import { HOLD_SUMMARY } from "@/lib/time-language";
+import { KEYBOARD_ARM_RULES, TRANSITIONS, keysActive } from "@/lib/live-transitions";
+import { SkipCutDialog } from "./skip-cut-dialog";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { SectionLabel } from "@/components/ui/section-label";
 import { Tooltip } from "@/components/ui/tooltip";
-import { ControlLeaseStatus } from "@/components/ui/control-lease-status";
+import { ControlAuthorityStrip } from "./authority-strip";
+import { TakeoverDialog } from "./takeover-dialog";
+import { UnresolvedCommands } from "./unresolved-command-banner";
+import { RunBasisCard } from "./run-basis-card";
 import { TargetHealthSummary } from "@/components/display-engine/target-health-summary";
 import { SessionReadiness } from "./session-readiness";
+import { ShowNeedsStrip } from "./show-needs-strip";
+import { StartPreflight } from "./start-preflight";
 import { AiReadinessReview } from "./ai-readiness-review";
 import { JumpControl } from "./jump-control";
-import { AlertComposer } from "./alert-composer";
+import { MessagesPanel } from "./messages-panel";
 import { ActivityLog } from "./activity-log";
-import { OperatorBroadcastPanel } from "@/components/display-engine/operator-broadcast-panel";
+import { ExecutionLogPanel } from "./execution-log-panel";
+import { PartialCutNotice } from "./partial-cut-notice";
 import { useToast } from "@/components/ui/toast";
 import type { Session } from "@/lib/types";
 
@@ -29,9 +43,11 @@ const FAILURE_MESSAGE: Record<string, string> = {
   hold: "Couldn't toggle Hold. Try again.",
   start: "Couldn't start the session. Try again.",
   finish: "Couldn't finish the session. Try again.",
+  skip: "Couldn't skip the cue. Try again.",
+  cut: "Couldn't cut the cue. Try again.",
 };
 
-type ConfirmKind = "start" | "finish" | "takeover" | null;
+type ConfirmKind = "start" | "finish" | "takeover" | "skip" | "cut" | null;
 
 export function ControlsPanel({
   session,
@@ -49,8 +65,20 @@ export function ControlsPanel({
    *  tablet never pass this, so their layout is unchanged. */
   hideSecondaryTools?: boolean;
 }) {
-  const { state, start, next, previous, finish, togglePause, claimControl, releaseControl, renewControl } =
+  const { state, start, next, previous, finish, togglePause, skipCue, cutCue, claimControl, releaseControl, renewControl, handoffControl } =
     useEventStore();
+  // KF-130/132: who may drive, whose device, how healthy the lease is, hand-over requests.
+  const authority = useControlAuthority();
+  const evidence = useExecutionEvidence();
+  // KF-252/253/255/256: what this screen can honestly do right now. The store also refuses commands it cannot confirm.
+  const connection = useConnectionStatus();
+  const liveKnown = useLiveStateKnown();
+  const sync = useSyncHealth();
+  const planRefreshError = useSessionsRefreshError();
+  const unresolvedCount = useUnresolvedCommands().list.length;
+  // (the authority strip already says "unknown" itself; that state comes from the same connection/read facts counted here)
+  const degraded = degradedState({ connection, liveKnown, catchingUp: sync.catchingUp, authorityUnknown: false, unresolvedCommands: unresolvedCount });
+    const [requestHidden, setRequestHidden] = useState<string | null>(null);
   const { state: engine } = useDisplayEngine();
   // Report finding #26 — "can-edit vs. can-go-live": an editor/viewer
   // collaborator can see this screen but every one of these actions 403s
@@ -58,18 +86,27 @@ export function ControlsPanel({
   // since running the live show is owner-only. Disabling here is the
   // courtesy layer so that shows up as a clear, upfront "you can't do this"
   // instead of a click-and-fail loop.
-  const role = useEventRole();
   // 2026-09 permission-truth consolidation — same check Remote/Displays/
   // Broadcast now all share via useIsOwner() (lib/event-context.tsx), so
   // this and every other "is this owner-only" check stay in sync by
   // construction instead of independently re-deriving role !== "owner".
-  const readOnly = !useIsOwner();
+  // Capability decides what the screen offers (KF-133/286): calling the show (Go, Previous, Hold) is live.call; operating it
+  // (Start, End, Skip, Cut) is live.control, event-wide or on THIS show. The server still checks every command.
+  const canCall = useCan("live.call", session.id);
+  const canControl = useCan("live.control", session.id);
+  const readOnly = !canCall;
+  // From the browser reporting it is offline until the validated read after it has been applied, every live action is disabled. The shared
+  // store refuses a press in that period anyway (lib/store.tsx sendAction): this is the visible half of that rule, not the only half.
+  // Reconnecting / catching up for other reasons keeps its existing behaviour (buttons stay, a press is refused with the reason).
+  const stopped = useOfflineStopped();
+  const blocked = readOnly || stopped;
   const progress = state.progressBySession[state.activeSessionId];
   const currentOrder = progress?.currentOrder ?? null;
   const min = 1;
   const max = session.items.length;
   const isFinished = currentOrder !== null && currentOrder > max;
   const isLastItem = currentOrder === max;
+  const nextItem = currentOrder === null ? null : session.items.find((i) => i.order === currentOrder + 1) ?? null;
 
   const [confirmKind, setConfirmKind] = useState<ConfirmKind>(null);
   // Disables the button that triggered a request until it resolves, so a
@@ -77,7 +114,24 @@ export function ControlsPanel({
   // PATCH lands server-side. The ref guard is needed because two clicks
   // dispatched in the same tick both run before React re-renders with the
   // disabled prop from setPending.
-  const [pending, setPending] = useState<"next" | "previous" | "hold" | "start" | "finish" | null>(null);
+  const [pending, setPending] = useState<"next" | "previous" | "hold" | "start" | "finish" | "skip" | "cut" | null>(null);
+  // Keyboard control is OFF until armed (KF-137). It disarms itself whenever control is lost, a dialog opens, or the window loses focus.
+  const [startBlockers, setStartBlockers] = useState<string[]>([]);
+  const [armed, setArmed] = useState(false);
+  const [windowFocused, setWindowFocused] = useState(true);
+  useEffect(() => {
+    const on = () => setWindowFocused(true);
+    const off = () => {
+      setWindowFocused(false);
+      setArmed(false);
+    };
+    window.addEventListener("focus", on);
+    window.addEventListener("blur", off);
+    return () => {
+      window.removeEventListener("focus", on);
+      window.removeEventListener("blur", off);
+    };
+  }, []);
   const [takingOver, setTakingOver] = useState(false);
   // Plain (uncontested) claim/release — distinct from `takingOver` because
   // that one's paired with a ConfirmDialog's own `loading` prop, while
@@ -137,7 +191,7 @@ export function ControlsPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [iHaveControl]);
 
-  const SEQUENCING_KINDS = new Set(["next", "previous", "hold", "start", "finish"]);
+  const SEQUENCING_KINDS = new Set(["next", "previous", "hold", "start", "finish", "skip", "cut"]);
 
   // sendAction() (lib/store.tsx) already returns false on failure so
   // callers "can show an error instead of a false 'it worked'" — this
@@ -190,7 +244,17 @@ export function ControlsPanel({
         // holds the lock). Confirmed live: the stale-read window above is
         // real often enough that this path fires, not just a defensive
         // fallback.
-        if (SEQUENCING_KINDS.has(kind) && !iHaveControlRef.current) {
+        const outcome = getLastActionOutcome(eventId);
+        if (outcome?.kind === "unknown") {
+          // Not a failure we can name: it may have applied. The banner below says so and offers to look.
+          toast.info("Not sure that went through. Check before pressing it again.");
+        } else if (outcome?.kind === "rejected" && outcome.code === "degraded") {
+          toast.error(outcome.message);
+        } else if (outcome?.kind === "rejected" && outcome.code === "context_unverifiable") {
+          toast.error("Couldn't confirm which run this screen is driving, so nothing was done. Try again in a moment.");
+        } else if (outcome?.kind === "rejected" && outcome.code === "state_changed") {
+          toast.info("The show moved on since you pressed that. The screen now shows where it is.");
+        } else if (SEQUENCING_KINDS.has(kind) && !iHaveControlRef.current) {
           await promptForControl();
         } else {
           toast.error(FAILURE_MESSAGE[kind] ?? "That didn't work. Try again.");
@@ -211,6 +275,15 @@ export function ControlsPanel({
   // implementation. Disabled while a confirm dialog is open or the session
   // hasn't started, so e.g. pressing H during the Start confirmation can't
   // fire Hold in the background.
+  const dialogOpen = confirmKind !== null;
+  const keysOn = keysActive({ armed, holdsControl: iHaveControl, canCall, dialogOpen, windowFocused, live: currentOrder !== null && !isFinished });
+  // Control lost, read-only, a dialog opening or the window blurring all drop the arming for good (re-arm deliberately).
+  useEffect(() => {
+    if (armed && (!iHaveControl || !canCall || dialogOpen)) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setArmed(false);
+    }
+  }, [armed, iHaveControl, canCall, dialogOpen]);
   useKeyboardShortcuts(
     {
       ArrowRight: () => {
@@ -225,9 +298,12 @@ export function ControlsPanel({
       H: () => {
         if (pending === null) run("hold", togglePause, state.pausedAt ? "resumed the show" : "put the show on Hold");
       },
+      Escape: () => setArmed(false),
     },
-    confirmKind === null && currentOrder !== null && !isFinished && !readOnly
+    keysOn
   );
+  // The arm key itself works only while keys are off and the show is live; it never fires a command.
+  useKeyboardShortcuts({ a: () => setArmed(true), A: () => setArmed(true) }, !armed && !dialogOpen && canCall && iHaveControl && currentOrder !== null && !isFinished);
 
   return (
     <div className="flex flex-col gap-10">
@@ -243,7 +319,7 @@ export function ControlsPanel({
           card inside this card. Now it's the only box in this column,
           exactly where the Von Restorff emphasis it's built for should
           land. */}
-      <div className="flex flex-col gap-3 sm:gap-4">
+      <div className={hideSecondaryTools ? "flex flex-col gap-2" : "flex flex-col gap-3 sm:gap-4"}>
         <div className="flex items-center gap-1.5">
           <SectionLabel>Controls</SectionLabel>
           {/* Shortcuts demoted to a tooltip rather than sitting inline next
@@ -259,11 +335,11 @@ export function ControlsPanel({
               .scrollWidth. Anchored near the label instead, it has room on
               both sides regardless of column width. */}
           {currentOrder !== null && !isFinished && (
-            <Tooltip content="← → Next/Prev · H Hold">
+            <Tooltip content="Arm keys first · ← → H">
               <button
                 type="button"
                 aria-label="Keyboard shortcuts"
-                className="text-muted-2 hover:text-primary cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-control p-1 transition-colors"
+                className="text-muted-2 hover:text-primary cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-control p-1.5 transition-colors"
               >
                 <HelpCircle className="h-3.5 w-3.5" strokeWidth={2} />
               </button>
@@ -271,17 +347,37 @@ export function ControlsPanel({
           )}
         </div>
 
+        {currentOrder !== null && !isFinished && canCall && (
+          <div className="flex items-center gap-2" data-keys-armed={armed ? "true" : "false"}>
+            <button
+              type="button"
+              aria-pressed={armed}
+              title={KEYBOARD_ARM_RULES.join(" ")}
+              onClick={() => setArmed((v) => !v)}
+              disabled={!iHaveControl}
+              className={cn(
+                "rounded-chip border px-2 py-1 text-console-meta cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 disabled:cursor-not-allowed",
+                armed ? "border-status-green/50 bg-status-green/15 text-status-green font-medium" : "border-line text-muted-2"
+              )}
+            >
+              {armed ? "Keys ARMED" : "Keys off"}
+            </button>
+            <span role="status" className="text-console-meta text-muted-2">
+              {armed ? "→ Go  ← Back  H Hold · Esc disarms" : iHaveControl ? "Press A or the button to arm the keyboard" : "Take control to arm the keyboard"}
+            </span>
+          </div>
+        )}
+
         {/* Opt-in sequencing lock (see lib/types.ts's LiveState.controllerId
             doc comment) — unclaimed still lets a solo operator drive the
             show with nothing claimed, same as before this existed.
             QA_REPORT_ROUND2.md R2-BUG-1: this exists because two /operator
             tabs could otherwise drive the same show with a plain Next
             silently clearing another tab's just-set Hold. */}
-        <ControlLeaseStatus
-          role={role}
-          iHaveControl={iHaveControl}
-          lockedByOther={lockedByOther}
-          controllerName={controllerName}
+        <DegradedBanner state={degraded} refreshError={sync.refreshError ?? planRefreshError} onRetry={sync.retry} />
+
+        <ControlAuthorityStrip
+          view={authority.view.kind === "mine" && authority.view.request && authority.view.request.fromClientId === requestHidden ? { ...authority.view, request: null } : authority.view}
           busy={claimingOrReleasing}
           onRelease={async () => {
             intentionalReleaseRef.current = true;
@@ -301,7 +397,44 @@ export function ControlsPanel({
             else toast.error("Couldn't take control. Try again.");
           }}
           onTakeOver={() => setConfirmKind("takeover")}
+          onAsk={async () => {
+            const ok = await authority.requestControl();
+            if (ok) toast.success("Asked. They'll see your request.");
+            else toast.error("Couldn't send the request. Try again.");
+          }}
+          onHandOff={async (toClientId) => {
+            setClaimingOrReleasing(true);
+            intentionalReleaseRef.current = true;
+            const ok = await handoffControl(toClientId);
+            setClaimingOrReleasing(false);
+            if (ok) broadcastAction("handed over control");
+            else {
+              intentionalReleaseRef.current = false;
+              toast.error("Couldn't hand over control. Try again.");
+            }
+          }}
+          onDismissRequest={() => setRequestHidden(authority.view.kind === "mine" && authority.view.request ? authority.view.request.fromClientId : null)}
         />
+
+        <UnresolvedCommands />
+        <PartialCutNotice sessionId={session.id} />
+        {evidence === "not-saved" && (
+          <p role="status" data-execution-evidence="not-saved" className="rounded-control border border-status-orange/30 bg-status-orange/10 px-3 py-2 text-console-meta text-status-orange">
+            Accepted: the show moved. But the record of that action was NOT saved, so the run log has a gap here.
+          </p>
+        )}
+        {evidence === "pending" && (
+          <p role="status" data-execution-evidence="pending" className="px-1 text-console-meta text-muted-2">
+            Accepted. Its record is still being written.
+          </p>
+        )}
+        {evidence === "not-installed" && (
+          <p role="status" data-execution-evidence="not-installed" className="px-1 text-console-meta text-muted-2">
+            Accepted. This database keeps no execution log, so these actions are not being recorded.
+          </p>
+        )}
+
+        {currentOrder !== null && <RunBasisCard />}
 
         {/* "IS THIS SESSION READY TO GO LIVE?" — a pre-show question,
             answered once here and never again once the session has
@@ -310,6 +443,7 @@ export function ControlsPanel({
             it isn't anymore. See lib/readiness.ts for what's checked and
             why collaborator access is deliberately not one of them. */}
         {currentOrder === null && <SessionReadiness session={session} registry={engine.registry} />}
+        <ShowNeedsStrip />
         {currentOrder === null && session.items.length > 0 && <AiReadinessReview sessionId={session.id} />}
 
         {/* "IS THE SYSTEM HEALTHY?" — a question this screen had no answer
@@ -326,12 +460,17 @@ export function ControlsPanel({
         )}
 
         <div className="flex flex-col gap-3">
+          {/* Ownership is explained once, by ControlLeaseStatus directly
+              above. Next drops from primary to secondary emphasis while the
+              lease isn't ours; any transport click still routes to the
+              Take Control prompt. */}
           {currentOrder === null ? (
             <Button
               variant="primary"
               size="lg"
               className="w-full"
-              disabled={pending !== null || readOnly}
+              disabled={pending !== null || blocked || !canControl}
+              title={!canControl ? "Starting the show needs the controller role" : undefined}
               onClick={() => setConfirmKind("start")}
             >
               <Play className="h-5 w-5" strokeWidth={2} />
@@ -344,21 +483,27 @@ export function ControlsPanel({
               ) : (
                 <>
                   <Button
-                    variant="primary"
+                    variant={iHaveControl || readOnly ? "primary" : "secondary"}
                     size="lg"
-                    className="w-full"
-                    disabled={isLastItem || pending !== null || readOnly}
+                    className="w-full h-auto min-h-14 py-2.5 flex-col gap-0.5"
+                    disabled={isLastItem || pending !== null || blocked}
                     onClick={() => run("next", () => next(max))}
+                    aria-label={nextItem ? `Next cue: ${nextItem.title}` : "Next cue"}
                   >
-                    Next
-                    <ChevronRight className="h-5 w-5" strokeWidth={2} />
+                    <span className="inline-flex items-center gap-1.5">
+                      Next cue
+                      <ChevronRight className="h-5 w-5" strokeWidth={2} />
+                    </span>
+                    {nextItem && (
+                      <span className="text-console-sm font-normal opacity-75 max-w-full truncate">{nextItem.title}</span>
+                    )}
                   </Button>
                   {isLastItem && (
                     <Button
                       variant="danger"
                       size="lg"
                       className="w-full"
-                      disabled={pending !== null || readOnly}
+                      disabled={pending !== null || blocked || !canControl}
                       onClick={() => setConfirmKind("finish")}
                     >
                       <Square className="h-5 w-5" strokeWidth={2} />
@@ -367,13 +512,13 @@ export function ControlsPanel({
                   )}
                 </>
               )}
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <Button
                   variant="secondary"
                   size="md"
-                  className="flex-1"
+                  className="min-h-11 flex-1 basis-32"
                   onClick={() => run("previous", () => previous(min))}
-                  disabled={currentOrder === min || pending !== null || readOnly}
+                  disabled={currentOrder === min || pending !== null || blocked}
                 >
                   <ChevronLeft className="h-4 w-4" strokeWidth={2} />
                   Previous
@@ -381,10 +526,11 @@ export function ControlsPanel({
                 <Button
                   variant="secondary"
                   size="md"
-                  className="flex-1"
+                  className="min-h-11 flex-1 basis-32"
                   onClick={() => run("hold", togglePause, state.pausedAt ? "resumed the show" : "put the show on Hold")}
-                  disabled={isFinished || pending !== null || readOnly}
+                  disabled={isFinished || pending !== null || blocked}
                   aria-label={state.pausedAt ? "Resume" : "Hold"}
+                  title={HOLD_SUMMARY}
                 >
                   {state.pausedAt ? (
                     <Play className="h-4 w-4" strokeWidth={2} />
@@ -394,6 +540,28 @@ export function ControlsPanel({
                   {state.pausedAt ? "Resume" : "Hold"}
                 </Button>
               </div>
+              {state.pausedAt && (
+                <p role="status" data-hold-rules className="text-console-meta text-muted-2">
+                  {HOLD_SUMMARY}
+                </p>
+              )}
+              {!isFinished && canControl && (
+                // Operating transitions (KF-136): each asks first, none has a key. Navigation (Previous, Jump) and execution (Go,
+                // Skip, Cut, End) are different things and are labelled as such in lib/live-transitions.ts.
+                <div className="flex flex-wrap items-center gap-2" role="group" aria-label="More live actions">
+                  <Button variant="secondary" size="sm" className="min-h-11" disabled={!nextItem || pending !== null || blocked} onClick={() => setConfirmKind("skip")} title={TRANSITIONS.skip.does}>
+                    Skip next…
+                  </Button>
+                  <Button variant="secondary" size="sm" className="min-h-11" disabled={!nextItem || pending !== null || blocked} onClick={() => setConfirmKind("cut")} title={TRANSITIONS.cut.does}>
+                    Cut next…
+                  </Button>
+                  {!isLastItem && (
+                    <Button variant="ghost" size="sm" className="min-h-11" disabled={pending !== null || blocked} onClick={() => setConfirmKind("finish")} title={TRANSITIONS.end.does}>
+                      End show…
+                    </Button>
+                  )}
+                </div>
+              )}
             </>
           )}
         </div>
@@ -406,13 +574,15 @@ export function ControlsPanel({
           </div>
 
           <div className="border-t border-line-soft pt-8">
-            <AlertComposer />
+            <MessagesPanel />
           </div>
-
-          <OperatorBroadcastPanel />
 
           <div className="border-t border-line-soft pt-8">
             <ActivityLog />
+          </div>
+
+          <div className="border-t border-line-soft pt-8">
+            <ExecutionLogPanel session={session} />
           </div>
         </>
       )}
@@ -420,20 +590,31 @@ export function ControlsPanel({
       <ConfirmDialog
         open={confirmKind === "start"}
         title="Start the session?"
-        description="This puts the first item live on every connected display."
+        description="This puts the first cue live on every connected display."
         confirmLabel="Start"
         loading={pending === "start"}
+        confirmDisabled={startBlockers.length > 0}
         onConfirm={async () => {
+          if (startBlockers.length > 0) return; // the dialog already says why; never started over a known blocker
           await run("start", start, "started the session");
           setConfirmKind(null);
         }}
         onCancel={() => setConfirmKind(null)}
-      />
+      >
+        {/* Inventory KF-139: what the app can see about this start, read-only. */}
+        <StartPreflight
+          eventId={eventId}
+          session={session}
+          registry={engine.registry}
+          control={iHaveControl ? "held" : lockedByOther ? "other" : "none"}
+          onBlockers={setStartBlockers}
+        />
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={confirmKind === "finish"}
         title="Finish the session?"
-        description="This marks the session complete on every connected display. You can still use Previous to go back."
+        description={TRANSITIONS.end.does}
         confirmLabel="Finish Session"
         loading={pending === "finish"}
         tone="danger"
@@ -444,16 +625,36 @@ export function ControlsPanel({
         onCancel={() => setConfirmKind(null)}
       />
 
-      <ConfirmDialog
+      {(confirmKind === "skip" || confirmKind === "cut") && nextItem && (
+        <SkipCutDialog
+          kind={confirmKind}
+          cueTitle={`Next cue: ${nextItem.title}`}
+          busy={pending === confirmKind}
+          onCancel={() => setConfirmKind(null)}
+          onConfirm={async (reason) => {
+            const kind = confirmKind;
+            // Skip is one fact. Cut is TWO: the show moved (accepted) and the plan change (which may not stick): say which, never "cut" alone.
+            await run(kind, () => (kind === "cut" ? cutCue(reason) : skipCue(reason)), kind === "skip" ? "skipped the next cue" : undefined);
+            if (kind === "cut") {
+              const o = getLastActionOutcome(eventId);
+              if (o?.kind === "accepted" && o.cut?.recorded) broadcastAction("cut the next cue");
+              else if (o?.kind === "accepted" && o.cut && !o.cut.recorded) {
+                broadcastAction("passed over the next cue (its cancellation in the plan did not save)");
+                toast.error("The show moved past the cue, but it is still in the plan. See the notice above.");
+              } else if (o?.kind === "accepted" && o.replayed) toast.info("That Cut had already been applied. Check that the plan shows the cue as cancelled: a repeat does not re-run the plan change.");
+            }
+            setConfirmKind(null);
+          }}
+        />
+      )}
+
+      <TakeoverDialog
         open={confirmKind === "takeover"}
-        title="Take over control?"
-        description={`${controllerName ?? "Another operator"} is currently driving the show. Taking over lets you use Next, Previous, Hold, Jump, Start, and Finish here instead. They won't be able to until they take control back.`}
-        confirmLabel="Take Over"
-        loading={takingOver}
-        tone="danger"
-        onConfirm={async () => {
+        holderLabel={authority.view.kind === "other" ? authority.view.holderLabel : controllerName ?? "Another operator"}
+        busy={takingOver}
+        onConfirm={async (reason) => {
           setTakingOver(true);
-          const ok = await claimControl(true);
+          const ok = await claimControl(true, reason);
           setTakingOver(false);
           setConfirmKind(null);
           if (ok) broadcastAction("took control");
@@ -471,16 +672,28 @@ export function ControlsPanel({
 // these is already a fully self-contained component with no dependency on
 // ControlsPanel's own local state (claim/release/pending/etc.), so this is
 // a plain re-render, not a second copy of any control logic.
-export function ControlsSecondaryTools({ session }: { session: Session }) {
+export function ControlsSecondaryTools({
+  session,
+  includeMessages = true,
+}: {
+  session: Session;
+  /** R3: phone layout renders Messages (with Emergency) on its own, outside
+   *  the collapsed More Tools, so urgent access never hides behind it. */
+  includeMessages?: boolean;
+}) {
   return (
     <div className="flex flex-col gap-10">
       <JumpControl max={session.items.length} />
-      <div className="border-t border-line-soft pt-8">
-        <AlertComposer />
-      </div>
-      <OperatorBroadcastPanel />
+      {includeMessages && (
+        <div className="border-t border-line-soft pt-8">
+          <MessagesPanel />
+        </div>
+      )}
       <div className="border-t border-line-soft pt-8">
         <ActivityLog />
+      </div>
+      <div className="border-t border-line-soft pt-8">
+        <ExecutionLogPanel session={session} />
       </div>
     </div>
   );

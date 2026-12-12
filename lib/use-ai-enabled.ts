@@ -1,30 +1,31 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import { aiAvailability, type AiStatus } from "./ai-availability";
 
-// One request per page load, shared by every AI button on the page.
-let pending: Promise<boolean> | null = null;
-
-function fetchEnabled(): Promise<boolean> {
-  pending ??= fetch("/api/ai/status")
-    .then((res) => (res.ok ? res.json() : { enabled: false }))
-    .then((data) => data?.enabled === true)
-    .catch(() => false);
-  return pending;
+let listening = false;
+function listenForReturn() {
+  if (listening || typeof window === "undefined") return;
+  listening = true;
+  const back = () => {
+    if (document.visibilityState === "visible") aiAvailability.onFocus();
+  };
+  window.addEventListener("focus", back);
+  document.addEventListener("visibilitychange", back);
 }
 
-// false until the server confirms AI is configured, so the buttons never
-// flash in and then disappear.
-export function useAiEnabled(): boolean {
-  const [enabled, setEnabled] = useState(false);
+/** The shared availability of the optional AI features: unknown, on, off (not switched on), or unreachable (couldn't check). */
+export function useAiAvailability(): { status: AiStatus; recheck: () => void } {
+  const status = useSyncExternalStore(aiAvailability.subscribe, aiAvailability.getSnapshot, () => "unknown" as AiStatus);
   useEffect(() => {
-    let live = true;
-    fetchEnabled().then((value) => {
-      if (live) setEnabled(value);
-    });
-    return () => {
-      live = false;
-    };
+    listenForReturn();
+    aiAvailability.start();
   }, []);
-  return enabled;
+  return { status, recheck: () => aiAvailability.recheck() };
+}
+
+// true only once the server has confirmed AI is on, so buttons never flash in
+// and then disappear. A failed check is NOT "off": see lib/ai-availability.ts.
+export function useAiEnabled(): boolean {
+  return useAiAvailability().status === "on";
 }

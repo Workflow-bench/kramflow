@@ -124,3 +124,32 @@ describe("controlled provider integration (CB-F1 identity-aware runs)", () => {
     expect(h.status).toBe("locked");
   });
 });
+
+describe("owner tokens (Settings 10 R1 M1)", () => {
+  const withToken = (id: string, token: string): Session => ({ user: { id }, access_token: token } as Session);
+  it("a token is current until another account, another session of the same account, a confirmed sign-out or a dispose takes over; a refresh of the same session keeps it", () => {
+    const h = harness();
+    h.ctl.onEvent("SIGNED_IN", withToken("a", "t1"));
+    const t = h.ctl.capture();
+    h.ctl.onEvent("TOKEN_REFRESHED", withToken("a", "t1"));
+    h.ctl.onEvent("SIGNED_IN", withToken("a", "t1")); // refocus
+    expect(h.ctl.isCurrent(t)).toBe(true);
+    h.ctl.onEvent("SIGNED_IN", withToken("a", "t2")); // a new session of the same account
+    expect(h.ctl.isCurrent(t)).toBe(false);
+    const t2 = h.ctl.capture(); h.ctl.onEvent("SIGNED_IN", user("b")); expect(h.ctl.isCurrent(t2)).toBe(false);
+    const t3 = h.ctl.capture(); h.ctl.onEvent("SIGNED_IN", user("a")); h.ctl.onEvent("SIGNED_IN", user("b")); h.ctl.onEvent("SIGNED_IN", user("a")); expect(h.ctl.isCurrent(t3)).toBe(false); // A -> B -> A is a different owner
+    const t4 = h.ctl.capture(); h.ctl.dispose(); expect(h.ctl.isCurrent(t4)).toBe(false);
+  });
+  it("signOut with a stale token applies nothing: identity, runs and status stay with the new owner", () => {
+    const h = harness();
+    h.ctl.onEvent("SIGNED_IN", user("a")); h.progress("a", "cue 2");
+    const old = h.ctl.capture();
+    h.ctl.onEvent("SIGNED_IN", user("b")); h.progress("b", "cue 9");
+    expect(h.ctl.signOut(true, old)).toBe(false);
+    expect(h.identity).toBe("b"); expect(h.status).toBe("unlocked"); expect(h.seen("b")).toBe("cue 9");
+    const mine = h.ctl.capture();
+    expect(h.ctl.signOut(true, mine)).toBe(true); // the current owner's own confirmed sign-out still applies
+    expect(h.identity).toBe(null); expect(h.status).toBe("locked");
+    expect(h.ctl.signOut(true, mine)).toBe(false); // and cannot be applied twice
+  });
+});

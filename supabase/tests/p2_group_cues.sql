@@ -1,0 +1,7 @@
+-- NOT RUN. Isolated database ONLY. Regression for 20261107090000_p2_group_cues.sql. The application tests run a MODEL of these functions; only this script shows Postgres does it.
+-- 1. ops_move_cues with one stale version in the group: returns {"status":"conflict"} and NO cue has moved (check sort_order/session_id/version of every cue in the group).
+-- 2. ops_move_cues with a section: the section and every member move together; a cue of the section missing from the group => {"status":"refused"} and nothing moves.
+-- 3. A cue locked by another user, or a live show (source or target) => {"status":"refused"} and nothing moves.
+-- 4. Two sessions calling ops_move_cues into the same target show at once: sort_order values are unique and contiguous (the advisory lock serialises them).
+-- 5. ops_delete_cues: every cue is snapshotted into program_trash and deleted, or none is; a stale version => conflict, nothing deleted; restore still works through restoreFromTrash.
+-- 6. anon and authenticated cannot execute either function.

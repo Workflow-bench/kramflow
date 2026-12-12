@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { shortcutAllowed } from "@/lib/shortcut-guard";
 
 export interface ShortcutMap {
   [key: string]: (event: KeyboardEvent) => void;
@@ -20,9 +21,9 @@ export function useKeyboardShortcuts(map: ShortcutMap, enabled = true) {
   useEffect(() => {
     if (!enabled) return;
     function onKeyDown(event: KeyboardEvent) {
-      // Don't hijack typing in an input/textarea.
-      const target = event.target as HTMLElement | null;
-      if (target && ["INPUT", "TEXTAREA"].includes(target.tagName)) return;
+      // One rule (lib/shortcut-guard.ts): never while typing in any editable control, inside a dialog or menu, with a browser/OS modifier, or while an
+      // input method is composing. A live command must not fire from a key meant for a text field.
+      if (!shortcutAllowed(event, event.target as HTMLElement | null)) return;
 
       const key = event.key === " " ? "Space" : event.key;
       const handler = mapRef.current[key];

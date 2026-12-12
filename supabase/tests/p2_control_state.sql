@@ -1,0 +1,4 @@
+-- NOT RUN. Isolated database ONLY. Regression for 20261108090000_p2_control_state.sql.
+-- 1. control_armings: commands outside next/hold/resume/start, an empty list, or an expiry more than 120 minutes after arming are rejected.
+-- 2. control_receipts: (command_id, stage) is unique, so a repeated stage is a duplicate; an unknown stage name is rejected.
+-- 3. control_pairings: only a 64-character hash is stored; nothing is readable by anon or authenticated.

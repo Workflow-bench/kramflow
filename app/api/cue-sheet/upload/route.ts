@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireEventAccess } from "@/lib/server/require-event-access";
 import { parseCueSheet, type ParsedPartition, type ParsedProgram, type ParsedSession } from "@/lib/parse-cuesheet";
+import { recordImportProvenance } from "@/lib/server/import-provenance";
 import { commitCueSheet, validateRows } from "@/lib/server/cue-sheet-commit";
 
 // POST a .xlsx file (multipart/form-data, field name "file").
@@ -76,9 +77,11 @@ export async function POST(request: Request) {
   const result = await commitCueSheet(auth.eventId, auth.userId, parsed);
   if (!result.ok) return NextResponse.json({ ok: false, error: result.error }, { status: result.status });
 
+  const provenance = await recordImportProvenance(auth.eventId, auth.userId, "spreadsheet upload", { sessions: result.sessionsWritten, cues: result.programsWritten, firstSessionId: Object.values(result.sessionIds ?? {})[0] });
   return NextResponse.json({
     ok: true,
     dryRun: false,
+    provenance,
     sessionsWritten: result.sessionsWritten,
     programsWritten: result.programsWritten,
     sessionIds: result.sessionIds,

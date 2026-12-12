@@ -7,14 +7,16 @@ import { Button, LinkButton } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { OperationalStatus } from "@/components/ui/operational-status";
-import { Tooltip } from "@/components/ui/tooltip";
 import { EmptyState } from "@/components/ui/empty-state";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useEventDanger } from "@/components/forms/use-event-danger";
+import { EventDangerDialogs, EventDangerNotices } from "@/components/forms/event-danger-ui";
+import { useLeaveGuard } from "@/lib/nav/leave-guard";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
 import { useToast } from "@/components/ui/toast";
 import { ShareLinkPanel } from "./share-link-panel";
 import { GettingStartedChecklist } from "./getting-started-checklist";
 import { cn } from "@/lib/utils";
+import type { SessionLifecycle } from "@/lib/session-lifecycle";
 
 export type EventRole = "owner" | "editor" | "viewer";
 
@@ -38,6 +40,8 @@ export interface EventSummary {
   sessionCount?: number;
   itemCount?: number;
   isLive?: boolean;
+  /** Active session's show state (lib/session-lifecycle.ts) — F03. */
+  lifecycle?: SessionLifecycle;
 }
 
 // Every event this operator can actually open — owned, plus accepted
@@ -52,8 +56,15 @@ export function EventsDashboard({ initialEvents }: { initialEvents: EventSummary
   const [events, setEvents] = useState<EventSummary[]>(initialEvents);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
-  const [deleteTarget, setDeleteTarget] = useState<EventSummary | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  // Delete uses the same lifecycle as Settings → Danger Zone (Settings 12): a reviewed preview, one bound request, and no row removed without a confirmation.
+  const removeRow = (id: string) => setEvents((prev) => prev.filter((e) => e.id !== id));
+  const danger = useEventDanger("dashboard", {
+    deleted: (id) => { removeRow(id); toast.success("Event deleted."); },
+    transferred: () => {},
+    lost: (id) => { removeRow(id); router.refresh(); },
+    late: (op, id) => { if (op === "delete") removeRow(id); },
+  });
+  const { dialog: leaveDialog } = useLeaveGuard(danger.risk, danger.discardAll, "Dashboard");
 
   async function handleCreate() {
     // Re-entrancy guard: the Input's onKeyDown below calls this directly
@@ -97,26 +108,6 @@ export function EventsDashboard({ initialEvents }: { initialEvents: EventSummary
     }
   }
 
-  async function handleDelete() {
-    if (!deleteTarget) return;
-    setDeleting(true);
-    try {
-      const res = await fetch(`/api/events/${deleteTarget.id}`, { method: "DELETE" });
-      const data: { ok: boolean; error?: string } = await res.json();
-      if (!data.ok) {
-        toast.error(data.error ?? "Couldn't delete this event.");
-        return;
-      }
-      setEvents((prev) => prev.filter((e) => e.id !== deleteTarget.id));
-      toast.success("Event deleted.");
-      setDeleteTarget(null);
-    } catch {
-      toast.error("Couldn't reach the server.");
-    } finally {
-      setDeleting(false);
-    }
-  }
-
   // Live events surface first — the one thing on this whole page that
   // genuinely needs attention right now outranks recency (Von Restorff:
   // an exceptional state should be first to catch the eye, not buried at
@@ -146,6 +137,7 @@ export function EventsDashboard({ initialEvents }: { initialEvents: EventSummary
 
   return (
     <div className="flex flex-col gap-8">
+      <EventDangerNotices x={danger} />
       <GettingStartedChecklist events={events} />
 
       {/* Kramflow UI Shell v2 (Phase 7b): a workspace section — heading +
@@ -179,29 +171,15 @@ export function EventsDashboard({ initialEvents }: { initialEvents: EventSummary
           // just at the event level instead of the cue level.
           <div className="flex flex-col">
             {sortedEvents.map((event) => (
-              <EventRow key={event.id} event={event} onRequestDelete={() => setDeleteTarget(event)} />
+              <EventRow key={event.id} event={event} onRequestDelete={() => danger.openDelete(event.id)} />
             ))}
           </div>
         )}
       </div>
 
-      {/* Tier 4 — the one action in the product that outweighs everything
-          else on the guardrail-tier table (docs/DESIGN.md): it cascades
-          through every session, item, share link, and live state this
-          event has, all at once, irreversibly. Typing the event's name is
-          the one place that weight is warranted; nothing else in Kramflow
-          asks for it. */}
-      <ConfirmDialog
-        open={deleteTarget !== null}
-        title={`Delete "${deleteTarget?.name}"?`}
-        description="Every session, item, share link, and live state for this event, permanently destroyed. This can't be undone."
-        confirmLabel="Delete Event"
-        tone="danger-solid"
-        loading={deleting}
-        requireTypedConfirmation={deleteTarget ? { value: deleteTarget.name, label: `Type "${deleteTarget.name}" to confirm` } : undefined}
-        onConfirm={handleDelete}
-        onCancel={() => setDeleteTarget(null)}
-      />
+      {/* Tier 4 — the action that outweighs everything else on the guardrail-tier table (docs/DESIGN.md): reviewed, typed and confirmed. */}
+      <EventDangerDialogs x={danger} />
+      {leaveDialog}
     </div>
   );
 }
@@ -234,7 +212,7 @@ function EventRow({ event, onRequestDelete }: { event: EventSummary; onRequestDe
       : `Created ${new Date(event.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`,
     event.venue || null,
     event.sessionCount !== undefined ? `${event.sessionCount} session${event.sessionCount === 1 ? "" : "s"}` : null,
-    event.sessionCount !== undefined ? `${event.itemCount ?? 0} item${event.itemCount === 1 ? "" : "s"}` : null,
+    event.sessionCount !== undefined ? `${event.itemCount ?? 0} cue${event.itemCount === 1 ? "" : "s"}` : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -255,7 +233,13 @@ function EventRow({ event, onRequestDelete }: { event: EventSummary; onRequestDe
           <h3 className={cn("text-console-row truncate", event.isLive ? "text-primary font-semibold" : "text-primary font-medium")}>
             {event.name}
           </h3>
-          {event.isLive && <OperationalStatus kind="live" />}
+          {event.lifecycle === "live" && <OperationalStatus kind="live" />}
+          {event.lifecycle === "on-hold" && <OperationalStatus kind="hold" />}
+          {/* F03: scoped to the active session, never "event completed" —
+              later sessions may still be ahead. */}
+          {event.lifecycle === "finished" && (
+            <Badge tone="muted">Session finished</Badge>
+          )}
           {!isOwner && (
             <Badge tone="muted" className="capitalize">
               {event.role}
@@ -266,52 +250,40 @@ function EventRow({ event, onRequestDelete }: { event: EventSummary; onRequestDe
       </div>
 
       <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-        <LinkButton href={`/e/${event.id}/operator`} variant="primary" size="sm">
-          <Gauge className="h-3.5 w-3.5" strokeWidth={2} />
-          Open Console
-        </LinkButton>
-
-        {/* Quick links to Cue Sheet/Remote/Displays — visible from sm: up,
-            where a row has the horizontal room for them without crowding
-            the primary action. Below sm:, they're one tap further away
-            (Open Console, then EventNav's own mobile menu) rather than
-            adding a 4th/5th icon to an already-narrow row — the exact
-            "cramped icon soup" this phase was asked to avoid. */}
-        <div className="hidden sm:flex items-center gap-1.5">
-          <Tooltip content="Cue Sheet">
-            <LinkButton href={`/e/${event.id}/operator/cue-sheet`} variant="secondary" size="sm" square aria-label="Cue Sheet">
-              <FileSpreadsheet className="h-3.5 w-3.5" strokeWidth={2} />
-            </LinkButton>
-          </Tooltip>
-          <Tooltip content="Remote: one-handed mobile control">
-            <LinkButton href={`/e/${event.id}/remote`} variant="secondary" size="sm" square aria-label="Remote">
-              <Smartphone className="h-3.5 w-3.5" strokeWidth={2} />
-            </LinkButton>
-          </Tooltip>
-          <Tooltip content="Displays">
-            <LinkButton href={`/e/${event.id}/displays`} variant="secondary" size="sm" square aria-label="Displays">
-              <MonitorPlay className="h-3.5 w-3.5" strokeWidth={2} />
-            </LinkButton>
-          </Tooltip>
-        </div>
-
-        {/* Share Link and Delete are owner-only server-side
-            (requireEventAccess(eventId, "owner") in both routes) — hidden
-            here too so a collaborator never sees an action that would just
-            403. Folded into one overflow trigger rather than more row
-            icons: unlike Cue Sheet/Remote/Displays (clicked constantly),
-            these two are genuinely low-frequency — exactly what
-            OverflowMenu's own doc comment reserves it for. */}
-        {isOwner && (
-          <OverflowMenu
-            iconOnly
-            label="More actions"
-            items={[
-              { label: "Share Display Link", icon: Link2, onClick: () => setShareOpen(true) },
-              { label: "Delete Event", icon: Trash2, onClick: onRequestDelete, tone: "danger" },
-            ]}
-          />
+        {/* F08: an event with no cues yet starts in Plan; anything with
+            cues opens Run. Run stays one menu item away either way. */}
+        {(event.itemCount ?? 1) === 0 ? (
+          <LinkButton href={`/e/${event.id}/operator/cue-sheet`} variant="primary" size="sm">
+            <FileSpreadsheet className="h-3.5 w-3.5" strokeWidth={2} />
+            Plan event
+          </LinkButton>
+        ) : (
+          <LinkButton href={`/e/${event.id}/operator`} variant="primary" size="sm">
+            <Gauge className="h-3.5 w-3.5" strokeWidth={2} />
+            {event.isLive ? "Run show" : "Open Run"}
+          </LinkButton>
         )}
+
+        {/* Review F6/07: one clear primary per row; the other event
+            destinations are named in one menu instead of three unlabeled
+            icons repeated on every row. Delete stays last and owner-only. */}
+        <OverflowMenu
+          iconOnly
+          label={`More for ${event.name}`}
+          items={[
+            (event.itemCount ?? 1) === 0
+              ? { label: "Run", icon: Gauge, href: `/e/${event.id}/operator` }
+              : { label: "Plan (cue sheet)", icon: FileSpreadsheet, href: `/e/${event.id}/operator/cue-sheet` },
+            { label: "Remote", icon: Smartphone, href: `/e/${event.id}/remote` },
+            { label: "Displays", icon: MonitorPlay, href: `/e/${event.id}/displays` },
+            ...(isOwner
+              ? [
+                  { label: "Share Display Link", icon: Link2, onClick: () => setShareOpen(true) },
+                  { label: "Delete Event", icon: Trash2, onClick: onRequestDelete, tone: "danger" as const },
+                ]
+              : []),
+          ]}
+        />
       </div>
       {isOwner && <ShareLinkPanel eventId={event.id} open={shareOpen} onOpenChange={setShareOpen} />}
     </div>

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { verifyDisplayAccess } from "@/lib/server/verify-display-access";
+import { missingColumn } from "@/lib/server/db-errors";
 
 // POST register-or-heartbeat, upsert by id. Still no requireAuth() — called
 // automatically every 15s by every display page — but display_registry is
@@ -43,6 +44,10 @@ export async function POST(request: Request) {
   if (typeof body.name === "string") patch.name = body.name;
   if (typeof body.type === "string") patch.type = body.type;
   if (body.room !== undefined) patch.room = body.room;
+  // Prepared columns (20261104090000_p2_display_fleet.sql). Sent only when the display sent them; a database without them is retried below without them.
+  const extra: Record<string, unknown> = {};
+  if (typeof body.appVersion === "string") extra.app_version = body.appVersion.slice(0, 40);
+  if (body.retired === true) { extra.retired_at = now; extra.pending_command = null; } // the screen's own confirmation also clears the command it just obeyed
 
   // Try the insert first rather than checking existence beforehand — a
   // select-then-branch here raced for real: two heartbeats for the same
@@ -74,11 +79,15 @@ export async function POST(request: Request) {
     if (insertError.code !== "23505") {
       return NextResponse.json({ ok: false, error: insertError.message }, { status: 500 });
     }
-    const { error: updateError } = await supabase
+    let { error: updateError } = await supabase
       .from("display_registry")
-      .update(patch)
+      .update({ ...patch, ...extra })
       .eq("id", id)
       .eq("event_id", access.eventId);
+    if (updateError && Object.keys(extra).length > 0 && missingColumn(updateError)) {
+      ({ error: updateError } = await supabase.from("display_registry").update(patch).eq("id", id).eq("event_id", access.eventId));
+      if (!updateError && body.retired === true) return NextResponse.json({ ok: true, retiredRecorded: false });
+    }
     if (updateError) return NextResponse.json({ ok: false, error: updateError.message }, { status: 500 });
   }
 

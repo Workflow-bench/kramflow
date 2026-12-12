@@ -109,13 +109,14 @@ export async function recordSuccess(bucket: string, ip: string): Promise<void> {
 //
 // decayMs forgets a row that has been idle that long and is not locked, so a
 // venue's occasional typo does not accumulate into lockouts across days.
-// Fails open on a DB error, matching the rest of this file.
+// Fails open on a DB error, matching the rest of this file, but SAYS so (`unavailable`): an endpoint whose only protection
+// is this lockout (a public six-digit code) must refuse instead.
 export async function reserveAttempt(
   bucket: string,
   ip: string,
   policy: RateLimitPolicy,
   decayMs: number
-): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
+): Promise<{ allowed: boolean; retryAfterSeconds: number; unavailable?: true }> {
   const supabase = supabaseAdmin();
 
   const { data: existing } = await supabase
@@ -131,7 +132,7 @@ export async function reserveAttempt(
   }
 
   const result = await record(bucket, ip, false, policy);
-  return result ?? { allowed: true, retryAfterSeconds: 0 };
+  return result ?? { allowed: true, retryAfterSeconds: 0, unavailable: true };
 }
 
 export async function refundAttempt(bucket: string, ip: string): Promise<void> {

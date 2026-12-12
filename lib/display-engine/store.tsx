@@ -1,6 +1,7 @@
 "use client";
 
 import { createSliceSequencer, refetchOnSubscribe, type ChannelStatus } from "./first-connect";
+import { BUILD_ID } from "@/lib/build-id";
 import { useMemo, useSyncExternalStore } from "react";
 import type { REALTIME_SUBSCRIBE_STATES } from "@supabase/supabase-js";
 import { getTransport, type TransportStatus } from "./transport";
@@ -9,7 +10,7 @@ import { supabaseBrowser } from "@/lib/supabase/client";
 // Every remote call goes through this factory. Product code uses the browser
 // client; tests replace it through __testing.setRemoteClient (KF-036.9 seam).
 let remoteClientFactory: () => ReturnType<typeof supabaseBrowser> = () => supabaseBrowser();
-import { fetchDisplayViewPolled } from "@/lib/shared-display-view-poll";
+import { fetchDisplayViewPolledSeq } from "@/lib/shared-display-view-poll";
 import { isDefinitiveAccessDenial, whileAccessValid } from "./access-gate";
 import { createInitialEngineState } from "./defaults";
 import { useDisplayEngineIdentity, type DisplayEngineIdentity } from "./context";
@@ -171,6 +172,8 @@ interface RegistryRow {
   registered_at: string;
   last_seen_at: string;
   pending_command: DisplayCommand | null;
+  app_version?: string | null;
+  retired_at?: string | null;
 }
 
 interface DisplayStateRow {
@@ -209,6 +212,8 @@ function rowToInstance(row: RegistryRow): DisplayInstance {
     lastSeenAt: row.last_seen_at,
     latencyMs: row.latency_ms,
     pendingCommand: row.pending_command,
+    ...("app_version" in row ? { appVersion: row.app_version ?? null } : {}),
+    ...("retired_at" in row ? { retiredAt: row.retired_at ?? null } : {}),
   };
 }
 
@@ -257,6 +262,8 @@ interface EngineInstance {
   // expired/unknown link). From then on the display stops sending its own
   // register/heartbeat and scheduler requests, which can only fail.
   accessDenied: boolean;
+  /** Start order of the newest poll answer applied; an older answer arriving later is ignored. */
+  lastPollSeq: number;
   // Set only for a token-identity instance's poll loop (see
   // ensureRemoteConnected below) — undefined for an eventId-identity
   // instance, which uses Realtime instead and never polls at all. Lets
@@ -318,6 +325,7 @@ function getInstance(identity: DisplayEngineIdentity): EngineInstance {
       remoteHydrated: false,
       schedulerRunning: false,
       accessDenied: false,
+      lastPollSeq: 0,
       sequencers: newSequencers(),
       closed: false,
     };
@@ -512,7 +520,11 @@ async function fetchRemoteSliceViaPoll(inst: EngineInstance) {
     // endpoint on the same identity — every public display page renders
     // both hooks together, so this coalesces what would otherwise be two
     // independent fetches of the identical server-joined payload.
-    const data = (await fetchDisplayViewPolled(qs)) as {
+    const polled = await fetchDisplayViewPolledSeq(qs);
+    // Ignore an answer once access was refused (terminal for this instance) and any answer that started before one already applied.
+    if (inst.accessDenied || inst.closed || polled.seq <= inst.lastPollSeq) return;
+    inst.lastPollSeq = polled.seq;
+    const data = polled.data as {
       ok: boolean;
       reason?: string;
       displayState?: DisplayStateRow;
@@ -762,11 +774,17 @@ function registerDisplay(identity: DisplayEngineIdentity, input: { id: string; n
     name: input.name,
     type: input.type,
     room: input.room ?? null,
+    appVersion: BUILD_ID,
   });
 }
 
 function heartbeatDisplay(identity: DisplayEngineIdentity, id: string, latencyMs: number | null) {
-  return postJson("/api/display-engine/registry", { ...identityBody(identity), id, latencyMs });
+  return postJson("/api/display-engine/registry", { ...identityBody(identity), id, latencyMs, appVersion: BUILD_ID });
+}
+
+/** Called by the screen itself, after it has cleared its content: the one place a display is recorded as retired. */
+function confirmRetired(identity: DisplayEngineIdentity, id: string) {
+  return postJson("/api/display-engine/registry", { ...identityBody(identity), id, retired: true });
 }
 
 function renameDisplay(identity: DisplayEngineIdentity, id: string, name: string) {
@@ -997,6 +1015,7 @@ export function useDisplayEngine() {
     removeDisplay: (id: string) => removeDisplay(identity, id),
     sendCommand: (id: string, command: DisplayCommand) => sendCommand(identity, id, command),
     clearCommand: (id: string) => clearCommand(identity, id),
+    confirmRetired: (id: string) => confirmRetired(identity, id),
     createGroup,
     updateGroup,
     deleteGroup,

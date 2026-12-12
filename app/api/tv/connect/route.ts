@@ -37,6 +37,9 @@ export async function POST(request: Request) {
     );
   }
 
+  // The lockout is the only thing between a guesser and a six-digit code: if the attempt could not be counted, nothing is looked up.
+  if (reservation.unavailable) return NextResponse.json({ ok: false, error: "Couldn't check the code right now. Try again." }, { status: 503, headers: NO_STORE });
+
   let body: { code?: unknown } = {};
   try {
     body = await request.json();

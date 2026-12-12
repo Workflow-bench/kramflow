@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { requireEventAccess } from "@/lib/server/require-event-access";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { mapProfileRow, validateProfileInput } from "@/lib/server/display-profile-validation";
+import { missingColumn } from "@/lib/server/db-errors";
+import { isDefaultFormat } from "@/lib/display-engine/format";
 
 // GET is intentionally public (no requireEventAccess) — this is the read
 // path a live custom display page calls with only a share-link token, the
@@ -51,27 +53,30 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   if (!validated.ok) return NextResponse.json({ ok: false, error: validated.error }, { status: 400 });
 
   const supabase = supabaseAdmin();
-  const { data, error } = await supabase
-    .from("display_profiles")
-    .update({
-      name: validated.input.name,
-      template: validated.input.template,
-      zones: validated.input.zones,
-      viewing_distance: validated.input.viewingDistance,
-      accent_color: validated.input.accentColor,
-      custom_text: validated.input.customText,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", id)
-    .eq("event_id", auth.eventId)
-    .select()
-    .maybeSingle();
+  const patch: Record<string, unknown> = {
+    name: validated.input.name,
+    template: validated.input.template,
+    zones: validated.input.zones,
+    viewing_distance: validated.input.viewingDistance,
+    accent_color: validated.input.accentColor,
+    custom_text: validated.input.customText,
+    updated_at: new Date().toISOString(),
+  };
+  const wantsFormat = !!validated.input.format;
+  // Saved without the prepared `format` column if the database does not have it yet; the answer says so instead of pretending it was kept.
+  let res = await supabase.from("display_profiles").update(wantsFormat ? { ...patch, format: validated.input.format } : patch).eq("id", id).eq("event_id", auth.eventId).select().maybeSingle();
+  let formatKept = wantsFormat;
+  if (res.error && wantsFormat && missingColumn(res.error)) {
+    res = await supabase.from("display_profiles").update(patch).eq("id", id).eq("event_id", auth.eventId).select().maybeSingle();
+    formatKept = false;
+  }
+  const { data, error } = res;
   if (error) {
     console.error(error);
     return NextResponse.json({ ok: false, error: "Something went wrong. Try again." }, { status: 500 });
   }
   if (!data) return NextResponse.json({ ok: false, error: "Profile not found" }, { status: 404 });
-  return NextResponse.json({ ok: true, profile: mapProfileRow(data) });
+  return NextResponse.json({ ok: true, profile: mapProfileRow(data), ...(wantsFormat && !formatKept && !isDefaultFormat(validated.input.format!) ? { warning: "Formatting isn't enabled on this database yet, so it was not kept." } : {}) });
 }
 
 export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {

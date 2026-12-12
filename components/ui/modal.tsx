@@ -102,10 +102,10 @@ export function Modal({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-4 px-6 pt-6 pb-4 shrink-0">
-              <h2 id={titleId} className="text-console-lg text-primary">
+              <h2 id={titleId} className="min-w-0 flex-1 [overflow-wrap:anywhere] text-console-lg text-primary">
                 {title}
               </h2>
-              <Button variant="ghost" size="sm" square onClick={onClose} aria-label="Close">
+              <Button variant="ghost" size="sm" square onClick={onClose} aria-label="Close" className="shrink-0">
                 <X className="h-4 w-4" strokeWidth={2} />
               </Button>
             </div>

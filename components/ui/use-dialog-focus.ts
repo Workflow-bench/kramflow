@@ -153,16 +153,27 @@ export function useDialogFocus(open: boolean, containerRef: React.RefObject<HTML
 
     const container = containerRef.current;
     if (!container) return;
+    const root: HTMLElement = container; // narrowed copy for the hoisted key handler below
     const restoreBackground = inertOutside(container);
     openDialogs.push(container);
+
+    // Focus enters the dialog in the SAME task that makes it interactive (this effect also runs the dialogs' Escape handlers' installation).
+    // The first-control focus below is deferred a frame, and until it ran, keyboard focus stayed on the element that opened the dialog (a menu
+    // item, for example). That element is now inert, but a menu's own handler still sees a key pressed in that gap and swallows Escape
+    // (use-dismiss-on-outside-or-escape.ts stops propagation), so the dialog never received it. Landing on the container first closes the gap.
+    if (!container.contains(document.activeElement)) container.focus({ preventScroll: true });
 
     const focusable = () =>
       Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => el.offsetParent !== null);
 
+    // Set when a Tab key has already placed focus on a dialog control, so the deferred
+    // initial focus below never pulls it away from where the person just moved.
+    let tabPlacedFocus = false;
     // Deferred one frame: content driven by props (e.g. a typed-confirmation
     // Input that only renders once `requireTypedConfirmation` is true) may
     // not be in the DOM yet on the same tick this effect runs.
     const raf = requestAnimationFrame(() => {
+      if (tabPlacedFocus) return;
       // A caller may mark the safe action (e.g. Cancel on a destructive dialog)
       // with data-initial-focus; it wins over DOM order. Otherwise the first control.
       const marked = container.querySelector<HTMLElement>("[data-initial-focus]");
@@ -179,6 +190,16 @@ export function useDialogFocus(open: boolean, containerRef: React.RefObject<HTML
       }
       const first = items[0];
       const last = items[items.length - 1];
+      // Focus sits on the container itself during the handoff above (before the deferred
+      // initial focus), so neither edge rule below matches. Enter the dialog explicitly:
+      // Shift+Tab to the last control, Tab to the first. Never let it leave to the page.
+      const active = document.activeElement;
+      if (active === root || !(active instanceof Node && root.contains(active))) {
+        e.preventDefault();
+        tabPlacedFocus = true;
+        (e.shiftKey ? last : first).focus();
+        return;
+      }
       if (e.shiftKey && document.activeElement === first) {
         e.preventDefault();
         last.focus();

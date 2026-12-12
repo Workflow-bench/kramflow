@@ -12,6 +12,8 @@ export interface RowError {
   index: number;
   name: string;
   errors: string[];
+  /** Field key for each message in `errors` (same order); empty string when the problem is about the row as a whole. */
+  fields: string[];
 }
 
 export function validateRows(programs: ParsedProgram[]): RowError[] {
@@ -19,7 +21,7 @@ export function validateRows(programs: ParsedProgram[]): RowError[] {
   programs.forEach((row, index) => {
     const result = programRowSchema.safeParse(row);
     if (!result.success) {
-      errors.push({ index, name: row.name, errors: result.error.issues.map((i) => i.message) });
+      errors.push({ index, name: row.name, errors: result.error.issues.map((i) => i.message), fields: result.error.issues.map((i) => String(i.path[0] ?? "")) });
     }
   });
   return errors;
@@ -81,7 +83,7 @@ export function checkCueSheetIntegrity(sheet: ParsedCueSheet): string | null {
 }
 
 export type CommitResult =
-  | { ok: true; sessionsWritten: number; programsWritten: number; sessionIds: Record<string, string> }
+  | { ok: true; sessionsWritten: number; programsWritten: number; sessionIds: Record<string, string>; provenance?: "recorded" | "not recorded" }
   | { ok: false; status: number; error: string };
 
 // One database call, one transaction: import_cue_sheet (migration

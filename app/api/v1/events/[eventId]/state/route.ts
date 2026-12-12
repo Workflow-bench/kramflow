@@ -1,20 +1,17 @@
 import { NextResponse } from "next/server";
-import { requireIntegrationCredential } from "@/lib/server/integration-credentials";
+import { NO_STORE, requireIntegrationCredential } from "@/lib/server/integration-credentials";
+import { readExternalState } from "@/lib/server/external-state";
 import { supabaseAdmin } from "@/lib/supabase/server";
 
+// GET /api/v1/events/{eventId}/state  (scope state:read). READ-ONLY: it changes no live state, lease, cue, display, receipt or broadcast.
+// Authenticate first, then compose the minimal allowlisted payload (lib/external-api/state.ts). Private: never cached.
 export async function GET(request: Request, { params }: { params: Promise<{ eventId: string }> }) {
   const { eventId } = await params;
   const credential = await requireIntegrationCredential(request, eventId, "state:read");
   if (credential instanceof NextResponse) return credential;
-  const admin = supabaseAdmin();
-  const { data: liveState, error } = await admin.from("live_state").select("*").eq("event_id", eventId).maybeSingle();
-  if (error || !liveState) return NextResponse.json({ ok: false, error: "Event not found" }, { status: 404 });
-  const active = liveState.active_session_id
-    ? await admin.from("sessions").select("id, day_label, session_label").eq("id", liveState.active_session_id).eq("event_id", eventId).maybeSingle()
-    : { data: null };
-  const currentOrder = liveState.progress_by_session?.[liveState.active_session_id ?? ""]?.currentOrder;
-  const programs = active.data && typeof currentOrder === "number"
-    ? await admin.from("programs").select("id, title, sort_order, duration_seconds").eq("session_id", active.data.id).in("sort_order", [currentOrder, currentOrder + 1]).order("sort_order")
-    : { data: [] };
-  return NextResponse.json({ ok: true, eventId, state: { liveState, activeSession: active.data, currentProgram: programs.data?.[0] ?? null, nextProgram: programs.data?.[1] ?? null, controller: { active: Boolean(liveState.controller_id && liveState.controller_claimed_at) } } });
+  const read = await readExternalState(supabaseAdmin(), eventId);
+  const headers = { ...NO_STORE, ...credential.rateHeaders };
+  if (read.kind === "missing") return NextResponse.json({ ok: false, error: "This event has no live state yet.", code: "live_state_missing" }, { status: 404, headers });
+  if (read.kind === "unavailable") return NextResponse.json({ ok: false, error: "The show state could not be read right now. Try again.", code: "state_unavailable", part: read.part }, { status: 503, headers });
+  return NextResponse.json(read.state, { headers });
 }

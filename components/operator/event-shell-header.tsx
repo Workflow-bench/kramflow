@@ -1,104 +1,125 @@
 "use client";
 
-import { LogOut } from "lucide-react";
-import { useToast } from "@/components/ui/toast";
-import { useAuth } from "@/components/auth/auth-context";
 import { EventIdentity } from "@/components/operator/event-identity";
 import { EventNav } from "@/components/operator/event-nav";
+import { AccountMenu } from "@/components/operator/account-menu";
+import { ShellClock } from "@/components/operator/shell-clock";
 import { ConnectionBadge, type ConnectionBadgeStatus } from "@/components/ui/connection-badge";
-import { Button } from "@/components/ui/button";
-import { Tooltip } from "@/components/ui/tooltip";
-import { useClock } from "@/lib/use-clock";
 import { cn } from "@/lib/utils";
 
-// The one shared shell every event-scoped Console screen renders — Console,
-// Cue Sheet, Displays, Broadcast Center, and Settings.
+// The one shared shell every event-scoped screen renders.
 //
-// Kramflow UI Shell v1 (Phase 4): one band, not two. The prior version
-// stacked an "instrument strip" (event identity, connection, clock) above
-// a second "identity/nav" band (title, badges, actions, nav, lock) — two
-// always-visible bordered rows before any workspace content, plus a third
-// full-width row Console alone added for session switching (see
-// SessionPopover). That's the exact "event row + page row + session row +
-// workspace" pattern flagged in the Phase 0-2 audit as competing for
-// vertical space before the actual work surface. This version merges both
-// bands into one: event identity, page title, and badges on the left;
-// connection, route-specific actions, workspace nav, and lock on the
-// right — `sessionContext` (new) renders inline in the left cluster
-// instead of forcing its own row. Total header height on desktop drops
-// from two ~44-56px bands to one ~48px band.
+// One anatomy on every route (Plan, Run, Displays, Settings and the secondary pages), so the navigation never changes place:
+//   md and up  band 1: event identity, the page's location label, console status + clock, Account
+//              band 2: the grouped navigation (Plan, Run, Displays, Settings, More), then the page's own context and actions on the right
+//   phones     row 1: event identity and Account; row 2: the page's context (Active session, actions) and status; row 3: the navigation
+// A page with no session context or actions (Plan, Displays, Settings) simply has an empty right side of band 2; nothing else moves.
+// Grid areas:
+//   ident  the all-events link and the event switcher (name bounded, full name on hover and in the menu)
+//   title  the page heading, a quiet location label (the current destination is shown by the navigation's selected state)
+//   stat   console connection and the clock
+//   acct   Account (identity, your role in this event, Sign out)
+//   nav    event navigation (see EventNav); it measures its own cell, so a long event name or a busy page leaves it less room and
+//          links move into More in a fixed order
+//   page   the page's own badges, session context and actions (see EventShellHeader props)
+// On a short window (780px or less) the vertical padding tightens so the page's own commands keep their place in the first screen.
+// Larger text and zoom get more height instead of clipping. The clock is a separate leaf, so nothing here re-renders (or is
+// re-measured) every second.
 //
-// Still real Liquid Glass (.glass-chrome) — functional chrome, not
-// decoration; still NOT sticky, for the same reason as before: body's
-// overflow-x-hidden (kept fix for tooltip-clipping scrollWidth inflation)
-// forces body's computed overflow-y to auto per the CSS overflow spec,
-// which breaks position:sticky here since the real scroll happens on the
-// document element, not body. A per-page <main> scroll-container decision
-// (matching Console's own xl:h-screen/overflow model) is the real fix,
-// tracked separately, not patched around in this component.
+// Still real Liquid Glass (.glass-chrome) and NOT sticky, for the reason recorded in the earlier version of this file: body's
+// overflow-x-hidden makes the document element the scroller. The popovers rely on z-40 below: .glass-chrome's backdrop-filter makes
+// the header a stacking context, so without an explicit z-index a page's own sticky sub-toolbar would paint over the first rows of
+// an open menu. z-40 keeps the header above page-level sticky content and below modals and toasts (z-45/z-50).
 export function EventShellHeader({
   title,
-  titleMobile,
   connectionStatus,
   badges,
   sessionContext,
   actions,
+  clockSlot,
 }: {
+  /** The page heading. It is the destination's registry label ("Plan", "Run", …) for a top-level destination. */
   title: string;
-  /** Shorter form for the narrowest viewports — omit if the title is already short. */
+  /** @deprecated ignored: the heading is one short name at every width. */
   titleMobile?: string;
   connectionStatus: ConnectionBadgeStatus;
-  /** Extra status pills next to the title (e.g. Operator's "N operators" presence badge). */
+  /** Extra status pills next to the title (e.g. Run's "N connections"). */
   badges?: React.ReactNode;
-  /** Compact, inline session-context trigger (e.g. Operator's SessionPopover) — rendered in the same band as the title, never its own full-width row. */
+  /** Compact, inline session-context trigger (e.g. Run's SessionPopover) — beside the heading, never its own row. */
   sessionContext?: React.ReactNode;
-  /** Route-specific header actions (e.g. Operator's Rehearsal Mode entry, Layout menu) — rendered before workspace nav. */
+  /** Route-specific header actions (e.g. Run's Rehearse link, Layout menu). */
   actions?: React.ReactNode;
+  /** KF-003: replaces the plain clock readout (e.g. Run's clock + sync-health disclosure). */
+  clockSlot?: React.ReactNode;
 }) {
-  const { lock } = useAuth();
-  const toast = useToast();
-  const clock = useClock();
+  const rich = !!(badges || sessionContext || actions || clockSlot);
+
+  // Skip link: moves focus to the real workspace (the page's <main>) without changing the URL, the session query or any data.
+  function skip(e: React.MouseEvent<HTMLAnchorElement>) {
+    e.preventDefault();
+    const main = (document.getElementById("event-workspace") ?? document.querySelector("main")) as HTMLElement | null;
+    if (!main) return;
+    if (!main.id) main.id = "event-workspace";
+    if (!main.hasAttribute("tabindex")) main.setAttribute("tabindex", "-1");
+    main.focus();
+    main.scrollIntoView?.({ block: "start" });
+  }
 
   return (
-    // relative z-40: .glass-chrome's backdrop-filter makes this header a
-    // stacking context, which traps EventIdentity's internal z-30 dropdown
-    // — without an explicit z-index here, the header paints at the page's
-    // default level and a page's own sticky sub-toolbar (e.g. Cue Sheet's
-    // z-20 session picker) renders on top of the whole header, hiding the
-    // dropdown's first rows behind it. z-40 keeps the header (and anything
-    // inside it) above page-level sticky content while staying below
-    // modals/toasts (z-45/z-50).
-    <header className="relative z-40 shrink-0 glass-chrome border-b border-line-soft">
-      <div className="flex items-center justify-between gap-x-4 gap-y-2 flex-wrap px-4 sm:px-6 xl:px-12 py-2.5">
-        <div className="flex items-center flex-wrap gap-2.5 min-w-0">
+    <header data-shell-header data-shell-density={rich ? "rich" : "plain"} className="relative z-40 shrink-0 glass-chrome border-b border-line-soft">
+      <a
+        href="#event-workspace"
+        onClick={skip}
+        className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-2 focus:z-50 focus:rounded-control focus:bg-card focus:px-3 focus:py-2 focus:text-console-sm focus:text-primary focus:shadow-float focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      >
+        Skip to workspace
+      </a>
+      <div
+        className={cn(
+          "grid items-center gap-x-3 gap-y-1 px-4 py-2 sm:px-6 xl:px-12 [@media(max-height:780px)]:py-1",
+          rich
+            ? "grid-cols-[minmax(0,1fr)_auto] [grid-template-areas:'ident_acct'_'page_page'_'bar_bar']"
+            : "grid-cols-[minmax(0,1fr)_auto] [grid-template-areas:'ident_acct'_'bar_bar']",
+          "md:grid-cols-[minmax(7.5rem,auto)_minmax(0,1fr)_auto_auto] md:[grid-template-areas:'ident_title_stat_acct'_'nav_nav_page_page'] md:gap-y-1 md:[@media(max-height:780px)]:gap-y-0.5"
+        )}
+      >
+        <div className="min-w-0 [grid-area:ident]">
           <EventIdentity />
-          <span aria-hidden="true" className="hidden sm:block h-4 w-px bg-line-soft shrink-0" />
-          <h1 className={cn("text-console-md text-primary shrink-0", titleMobile && "hidden sm:inline")}>{title}</h1>
-          {titleMobile && (
-            <h1 className="text-console-md text-primary shrink-0 sm:hidden">{titleMobile}</h1>
-          )}
-          {badges}
-          {sessionContext}
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0 flex-wrap justify-end">
-          <div className="flex items-center gap-2 text-console-meta text-muted-2">
-            <ConnectionBadge status={connectionStatus} variant="console" />
-            {/* Deprioritized to lg: (was sm:) — the clock is the least
-                operationally critical fact in this band, and tablet width
-                now needs its room for the fully-labeled workspace nav
-                (EventNav labels are no longer hidden at this breakpoint). */}
-            <span className="hidden lg:inline tnum" aria-hidden="true">
-              {clock}
-            </span>
+        {/* The page's location label. Visually quiet (the selected destination in the navigation is the primary indicator) and
+            screen-reader-only on phones, where the navigation's own label states the current page. */}
+        <h1 className="sr-only md:not-sr-only md:min-w-0 md:truncate md:border-l md:border-line-soft md:pl-3 md:text-console-sm md:font-medium md:text-muted md:[grid-area:title]" data-shell-title>{title}</h1>
+
+        {rich && (
+          // md and up this wraps too (it used to be nowrap): with very large text the page's own controls otherwise kept their full
+          // one-line width in their auto column and squeezed the navigation's column to nothing, so the navigation (and Remote beside
+          // it) spilled over the Active session control. With room to spare the column still gets its full one-line width.
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 [grid-area:page] md:justify-end">
+            {badges}
+            {sessionContext}
+            {actions}
           </div>
-          {actions}
-          <EventNav />
-          <Tooltip content="Log out">
-            <Button variant="ghost" size="sm" square onClick={async () => { const ok = await lock(); if (!ok) toast.error("Couldn't log out. Try again."); }} aria-label="Log out">
-              <LogOut className="h-4 w-4" strokeWidth={2} />
-            </Button>
-          </Tooltip>
+        )}
+
+        {/* Phones: the navigation and the status share one row, and the status drops below it when the navigation would be left with
+            less than 15.5rem: room for the compact "Navigate: X" disclosure (8rem, its label truncates) AND the persistent Remote link beside it, so Remote
+            stays on the navigation's line instead of wrapping (small screens, large text). md and up: display:contents hands each its
+            own grid area; the navigation's column keeps at least Remote's width (7.5rem), because the auto page column is sized first. */}
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 [grid-area:bar] md:contents">
+          <div className="order-2 flex shrink-0 items-center gap-x-2 text-console-meta text-muted-2 md:order-none md:justify-self-end md:[grid-area:stat]">
+            <ConnectionBadge status={connectionStatus} variant="console" quiet />
+            {clockSlot ?? <ShellClock />}
+          </div>
+
+          <div className="order-1 min-w-[min(15.5rem,100%)] flex-1 md:order-none md:min-w-0 md:[grid-area:nav]">
+            <EventNav />
+          </div>
+        </div>
+
+        {/* Last in the DOM on purpose: Account is a trailing utility, so Tab reaches the page's own context, then the navigation, then Account. */}
+        <div className="justify-self-end [grid-area:acct]">
+          <AccountMenu />
         </div>
       </div>
     </header>

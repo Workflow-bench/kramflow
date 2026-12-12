@@ -1,7 +1,8 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useDismissOnOutsideOrEscape } from "@/lib/use-dismiss-on-outside-or-escape";
+import { usePopupPlacement } from "@/lib/nav/use-popup-placement";
 import { cn } from "@/lib/utils";
 
 // Canonical Popover — a real gap DESIGN.md flagged (Phase 3 audit): every
@@ -22,17 +23,24 @@ export function Popover({
   children,
   align = "start",
   className,
+  rootClassName,
+  label,
   open: controlledOpen,
   onOpenChange,
 }: {
   /** Render-prop so the trigger can reflect open state (chevron rotation, aria-expanded). */
-  trigger: (state: { open: boolean; toggle: () => void }) => ReactNode;
+  trigger: (state: { open: boolean; toggle: () => void; popupId: string }) => ReactNode;
   children: ReactNode;
   align?: "start" | "end";
   className?: string;
-  /** Optional controlled state, for a consumer that must close (or keep
-   *  open) the popover in response to work it does itself — e.g. the
-   *  session picker closing only once the server confirms a switch. */
+  /** Extra classes for the wrapper that holds the trigger (e.g. `max-w-full` so a long trigger label can truncate). */
+  rootClassName?: string;
+  /** F11: names the popup. With a label it's a named non-modal dialog;
+   *  without one it's a plain disclosure region (e.g. a list of links),
+   *  never an unnamed dialog. */
+  label?: string;
+  /** Optional controlled state (PR #71): a consumer that must keep the popup open while its own work is in flight, or close it
+   *  only once the server confirms (the session picker). Uncontrolled when omitted. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
@@ -42,37 +50,41 @@ export function Popover({
     if (controlledOpen === undefined) setUncontrolledOpen(next);
     onOpenChange?.(next);
   };
+  const popupId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
-  useDismissOnOutsideOrEscape(rootRef, open, () => setOpen(false));
-
-  // Keeps the panel inside the viewport. A start-aligned panel opened from a
-  // trigger in the middle of a phone-width header used to run past the right
-  // edge (the session picker's last column was cut off). Shifts by exactly
-  // the overflow, leaving a 12px gutter, and never past the left gutter.
-  const panelRef = useRef<HTMLDivElement>(null);
-  const [shift, setShift] = useState(0);
-  useLayoutEffect(() => {
-    if (!open) return;
-    const panel = panelRef.current;
-    if (!panel) return;
-    const gutter = 12;
-    const rect = panel.getBoundingClientRect();
-    const base = rect.left - shift;
-    const right = base + rect.width;
-    let next = 0;
-    if (right > window.innerWidth - gutter) next = window.innerWidth - gutter - right;
-    if (base + next < gutter) next = gutter - base;
-    if (next !== shift) setShift(next);
-  }, [open, shift]);
+  const popupRef = useRef<HTMLDivElement>(null);
+  // Collision-aware: whichever alignment a caller asks for, the popup is kept inside the viewport gutters, flipped when it
+  // would run off the bottom, and scrolls inside its own bounds (the real 390px and 320px menus used to extend past the edge).
+  usePopupPlacement(open, rootRef, popupRef);
+  // A named dialog takes focus on open (APG); a plain disclosure doesn't.
+  useEffect(() => {
+    if (!open || !label) return;
+    const id = setTimeout(
+      () => {
+        // Content that placed focus itself (the session picker lands on the current session) keeps it.
+        if (popupRef.current?.contains(document.activeElement)) return;
+        popupRef.current?.querySelector<HTMLElement>("button, a[href], input, [tabindex]:not([tabindex='-1'])")?.focus();
+      },
+      0
+    );
+    return () => clearTimeout(id);
+  }, [open, label]);
+  useDismissOnOutsideOrEscape(rootRef, open, (reason) => {
+    setOpen(false);
+    // Return focus to whatever opened it (the trigger is the root's first
+    // focusable element) so Escape never drops keyboard focus.
+    if (reason === "escape") rootRef.current?.querySelector<HTMLElement>("button, a, [tabindex]")?.focus();
+  });
 
   return (
-    <div className="relative inline-block" ref={rootRef}>
-      {trigger({ open, toggle: () => setOpen(!open) })}
+    <div className={cn("relative inline-block", rootClassName)} ref={rootRef}>
+      {trigger({ open, toggle: () => setOpen(!open), popupId })}
       {open && (
         <div
-          ref={panelRef}
-          role="dialog"
-          style={shift ? (align === "start" ? { left: shift } : { right: -shift }) : undefined}
+          ref={popupRef}
+          id={popupId}
+          role={label ? "dialog" : undefined}
+          aria-label={label}
           className={cn(
             "absolute top-full z-30 mt-1.5 rounded-panel bg-card border border-line shadow-float py-1 motion-safe:animate-rise",
             align === "start" ? "left-0" : "right-0",

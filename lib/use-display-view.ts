@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { Alert, LiveState, Session } from "./types";
-import { fetchDisplayViewPolled } from "./shared-display-view-poll";
+import { fetchDisplayViewPolledSeq, PollFailure } from "./shared-display-view-poll";
 import type { ShareLinkInvalidReason } from "./server/share-links";
+import type { OutputBasis } from "./output-status";
+import type { OutputReadiness } from "./output-readiness";
 
 // The read path for the four public TV displays — polls
 // app/api/display-view/route.ts every ~2.5s instead of subscribing to
@@ -97,49 +99,65 @@ export interface DisplayViewResult {
   // ConnectionBadge's stage variant show a real, quantified age instead of
   // an unconditional claim.
   lastUpdatedAt: number | null;
+  /** Which plan version and run this output follows (KF-240). null until the first update, or when the server could not say. */
+  output: OutputBasis | null;
+  /** Accountable readiness for the Green Room / Presenter screens (KF-196): sent only to a signed-in member or a backstage link. null = none arrived. */
+  readiness: OutputReadiness | null;
 }
+
+interface ViewState {
+  /** Which token/event/display type this state belongs to. State for any other identity is never shown. */
+  identity: string;
+  sessions: Session[];
+  liveState: LiveState;
+  eventId: string | null;
+  eventName: string | null;
+  eventVenue: string | null;
+  loading: boolean;
+  error: string | null;
+  accessError: ShareLinkInvalidReason | "no_token" | null;
+  connectionStatus: DisplayConnectionStatus;
+  lastUpdatedAt: number | null;
+  output: OutputBasis | null;
+  /** Accountable readiness for the Green Room / Presenter screens (KF-196): sent only to a signed-in member or a backstage link. null = none arrived. */
+  readiness: OutputReadiness | null;
+}
+const blank = (identity: string): ViewState => ({ identity, sessions: [], liveState: initialLiveState, eventId: null, eventName: null, eventVenue: null, loading: true, error: null, accessError: null, connectionStatus: "connected", lastUpdatedAt: null, output: null, readiness: null });
 
 export function useDisplayView(params: { token?: string; eventId?: string; displayType?: string }): DisplayViewResult {
   const { token, eventId: requestedEventId, displayType } = params;
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [liveState, setLiveState] = useState<LiveState>(initialLiveState);
-  const [resolvedEventId, setResolvedEventId] = useState<string | null>(null);
-  const [eventName, setEventName] = useState<string | null>(null);
-  const [eventVenue, setEventVenue] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [accessError, setAccessError] = useState<ShareLinkInvalidReason | "no_token" | null>(null);
-  const [connectionStatus, setConnectionStatus] = useState<DisplayConnectionStatus>("connected");
-  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
-  const consecutiveFailures = useRef(0);
+  const identity = `${token ?? ""}|${requestedEventId ?? ""}|${displayType ?? ""}`;
+  const [state, setState] = useState<ViewState>(() => blank(identity));
+  // Nothing from another token or event is ever shown: a state for a different identity reads as the blank starting state.
+  const view = state.identity === identity ? state : blank(identity);
 
   useEffect(() => {
     if (!token && !requestedEventId) return;
     let cancelled = false;
     let intervalId: ReturnType<typeof setInterval> | undefined = undefined;
+    // Ordering of answers. Reads overlap (a slow one can answer after a later one), so each answer carries the order its request STARTED in
+    // (lib/shared-display-view-poll.ts) and is applied only if newer than the last one applied. A refusal is terminal for this identity: nothing
+    // that arrives afterwards, older or newer, brings the content back. A hung read is given up on by the transport, so later reads still run.
+    let lastSeq = 0;
+    let terminal = false;
+    let failures = 0;
+    const apply = (patch: (prev: ViewState) => Partial<ViewState>) =>
+      setState((prev) => ({ ...(prev.identity === identity ? prev : blank(identity)), ...patch(prev.identity === identity ? prev : blank(identity)), identity }));
 
     function recordFailure() {
-      consecutiveFailures.current += 1;
-      setConnectionStatus(consecutiveFailures.current >= DISCONNECTED_AFTER_FAILURES ? "disconnected" : "reconnecting");
-    }
-    function recordSuccess() {
-      consecutiveFailures.current = 0;
-      setConnectionStatus("connected");
+      failures += 1;
+      apply(() => ({ connectionStatus: failures >= DISCONNECTED_AFTER_FAILURES ? "disconnected" : "reconnecting" }));
     }
 
     async function poll() {
       try {
         const base = token ? `token=${encodeURIComponent(token)}` : `eventId=${encodeURIComponent(requestedEventId!)}`;
-        // This hook doesn't read displayState itself, so displayType makes
-        // no difference to what it returns — but lib/display-engine/
-        // store.tsx's own poll of this identical endpoint *does* need it
-        // (2026-09 blocker remediation), and lib/shared-display-view-poll.ts
-        // coalesces concurrent polls by exact query-string match. Passing
-        // it through here too keeps both hooks' query strings identical so
-        // the two keep sharing one real request per tick instead of
-        // silently doubling to two.
+        // displayType is passed so this query string equals the display engine's, which lets the two share one real request per tick
+        // (lib/shared-display-view-poll.ts coalesces by exact query string).
         const qs = displayType ? `${base}&displayType=${encodeURIComponent(displayType)}` : base;
-        const data = (await fetchDisplayViewPolled(qs)) as {
+        const { seq, data: raw } = await fetchDisplayViewPolledSeq(qs);
+        if (cancelled || terminal || seq <= lastSeq) return;
+        const data = raw as {
           ok: boolean;
           reason?: ShareLinkInvalidReason | "no_token";
           error?: string;
@@ -148,44 +166,46 @@ export function useDisplayView(params: { token?: string; eventId?: string; displ
           eventId: string;
           eventName?: string | null;
           eventVenue?: string | null;
+          output?: OutputBasis;
+          readiness?: OutputReadiness;
         };
-        if (cancelled) return;
+        lastSeq = seq;
         if (!data.ok) {
-          setError(data.reason ?? data.error ?? "Failed to load");
-          setLoading(false);
-          // A resolved-but-unauthorized response (bad/revoked share-link
-          // token) is a real access error, not a network blip — retrying on
-          // the same interval will never fix it, so it shouldn't cycle the
-          // connection badge between reconnecting/disconnected the way an
-          // actual dropped connection should.
+          const message = data.reason ?? data.error ?? "Failed to load";
+          // A resolved-but-unauthorized answer (bad, revoked or expired link) is a real access error, not a network blip. It is terminal: retrying
+          // never fixes it, an operator has to issue a new link, and no answer that arrives later may undo it.
           if (!data.reason) {
+            apply(() => ({ error: message, loading: false }));
             recordFailure();
             return;
           }
-          // Terminal: an operator has to issue a new link before this
-          // could ever succeed again, so unlike a network hiccup, nothing
-          // about waiting and retrying helps — every display client reads
-          // this and renders the same LinkInvalid state a fresh navigation
-          // to the same (now-dead) link already shows.
-          setAccessError(data.reason);
+          terminal = true;
           if (intervalId !== undefined) clearInterval(intervalId);
+          apply(() => ({ error: message, loading: false, accessError: data.reason! }));
           return;
         }
-        setSessions(data.sessions ?? []);
-        setLiveState(mapLiveState(data.liveState));
-        setResolvedEventId(data.eventId);
-        setEventName(data.eventName ?? null);
-        setEventVenue(data.eventVenue ?? null);
-        setError(null);
-        setAccessError(null);
-        setLoading(false);
-        setLastUpdatedAt(Date.now());
-        recordSuccess();
-      } catch {
-        if (!cancelled) {
-          setError("network");
-          recordFailure();
-        }
+        failures = 0;
+        apply(() => ({
+          sessions: data.sessions ?? [],
+          liveState: mapLiveState(data.liveState),
+          eventId: data.eventId,
+          eventName: data.eventName ?? null,
+          eventVenue: data.eventVenue ?? null,
+          output: data.output ?? null,
+          readiness: data.readiness ?? null,
+          error: null,
+          accessError: null,
+          loading: false,
+          lastUpdatedAt: Date.now(),
+          connectionStatus: "connected",
+        }));
+      } catch (e) {
+        if (cancelled || terminal) return;
+        const seq = e instanceof PollFailure ? e.seq : Infinity;
+        if (seq <= lastSeq) return; // a read that started before the last applied answer says nothing about now
+        if (seq !== Infinity) lastSeq = seq;
+        apply(() => ({ error: "network" }));
+        recordFailure();
       }
     }
 
@@ -195,18 +215,20 @@ export function useDisplayView(params: { token?: string; eventId?: string; displ
       cancelled = true;
       clearInterval(intervalId);
     };
-  }, [token, requestedEventId, displayType]);
+  }, [token, requestedEventId, displayType, identity]);
 
   return {
-    sessions,
-    liveState,
-    eventId: resolvedEventId,
-    eventName,
-    eventVenue,
-    loading,
-    error,
-    accessError,
-    connectionStatus,
-    lastUpdatedAt,
+    sessions: view.sessions,
+    liveState: view.liveState,
+    eventId: view.eventId,
+    eventName: view.eventName,
+    eventVenue: view.eventVenue,
+    loading: view.loading,
+    error: view.error,
+    accessError: view.accessError,
+    connectionStatus: view.connectionStatus,
+    lastUpdatedAt: view.lastUpdatedAt,
+    output: view.output,
+    readiness: view.readiness,
   };
 }

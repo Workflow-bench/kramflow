@@ -62,10 +62,15 @@ export interface DisplayInstance {
   latencyMs: number | null;
   /** Set by the Display Manager; the display polls for this and acts on it (fullscreen, test message, reload). */
   pendingCommand: DisplayCommand | null;
+  /** The build the display reports with its heartbeat. undefined = this database does not report it (never guessed). */
+  appVersion?: string | null;
+  /** Set by the SCREEN when it confirms it stopped showing content after a retire command. */
+  retiredAt?: string | null;
 }
 
 export type DisplayCommand =
   | { type: "test-message"; text: string; issuedAt: string }
+  | { type: "retire"; issuedAt: string }
   | { type: "force-fullscreen"; issuedAt: string }
   | { type: "reload"; issuedAt: string };
 
@@ -353,6 +358,8 @@ export function getZoneTemplate(id: ZoneTemplateId): ZoneTemplateDef {
 
 export type ViewingDistance = "close" | "far";
 
+import type { DisplayFormat } from "@/lib/display-engine/format";
+
 export interface DisplayProfile {
   id: string;
   eventId: string;
@@ -364,6 +371,8 @@ export interface DisplayProfile {
   viewingDistance: ViewingDistance;
   accentColor: string | null;
   customText: string | null;
+  /** Formatting for the room (KF-246). Absent on a database without the column: the default is used. */
+  format?: DisplayFormat;
   createdAt: string;
   updatedAt: string;
 }
@@ -375,4 +384,5 @@ export interface DisplayProfileInput {
   viewingDistance: ViewingDistance;
   accentColor: string | null;
   customText: string | null;
+  format?: DisplayFormat;
 }

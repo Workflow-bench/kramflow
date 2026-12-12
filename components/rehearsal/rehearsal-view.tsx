@@ -6,7 +6,7 @@ import { cueFingerprint, runMatchesSession } from "@/lib/rehearsal-run";
 import { useRouter } from "next/navigation";
 import { FlaskConical, ArrowLeft, Play, Pause, ChevronLeft, ChevronRight, Square } from "lucide-react";
 import { getLive, getNext, getOnDeck, type LiveState, type Session, type Alert as AlertType, type AlertSeverity } from "@/lib/types";
-import { useCountdown } from "@/lib/use-countdown";
+import { useLocalCountdown } from "@/lib/use-countdown";
 import { countdownSeverity } from "@/lib/timing";
 import { formatClock } from "@/lib/display-engine/use-display-timer";
 import { Button, LinkButton } from "@/components/ui/button";
@@ -20,6 +20,7 @@ import { ProgressBar } from "@/components/ui/progress-bar";
 import { RunPosition } from "@/components/operator/run-position";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { SaveRehearsal } from "./save-rehearsal";
 import { canStartRehearsal, canFinishRehearsal, isRehearsalComplete, shouldConfirmExit, completionSummary } from "@/lib/rehearsal";
 
 const REHEARSAL_INITIAL: LiveState = {
@@ -114,7 +115,8 @@ export function RehearsalView({ eventId, sessions, onExit }: { eventId: string; 
   const live = session && !isFinished ? getLive(session, { ...state, activeSessionId }) : null;
   const next = session ? getNext(session, { ...state, activeSessionId }) : null;
   const onDeck = session ? getOnDeck(session, { ...state, activeSessionId }) : null;
-  // Same countdown Console runs on the real show (lib/use-countdown.ts) —
+  // Same countdown math Console runs on the real show (lib/use-countdown.ts),
+  // on the device clock: these timestamps are local (KF-003, useLocalCountdown) —
   // reading progress.startedAt/pausedAt from this page's own local state
   // instead of the real live_state row, but otherwise identical, so
   // rehearsing means actually practicing against the one element that
@@ -123,15 +125,27 @@ export function RehearsalView({ eventId, sessions, onExit }: { eventId: string; 
   // this page had no timer at all — the single most important thing to
   // rehearse (reading the countdown, reacting before it runs out) wasn't
   // rehearsable.
-  const countdown = useCountdown(progress?.startedAt ?? null, live?.durationMinutes ?? 0, state.pausedAt);
+  const countdown = useLocalCountdown(progress?.startedAt ?? null, live?.durationMinutes ?? 0, state.pausedAt);
 
+  // This rehearsal's OWN actuals (local, per run): when each cue started and ended. They are never written to the live show, and
+  // are what "Keep this rehearsal" saves. Only the latest pass through a cue is kept locally (the same limit the live data had).
   function setProgress(order: number | null) {
-    setState((s) => ({
-      ...s,
-      activeSessionId,
-      pausedAt: null,
-      progressBySession: { ...s.progressBySession, [activeSessionId]: { currentOrder: order, startedAt: order !== null ? new Date().toISOString() : null } },
-    }));
+    const now = new Date().toISOString();
+    setState((s) => {
+      const prevOrder = s.progressBySession[activeSessionId]?.currentOrder ?? null;
+      let itemActuals = s.itemActuals ?? {};
+      const prevCue = prevOrder !== null && session ? session.items.find((i) => i.order === prevOrder) : null;
+      if (prevCue && order !== null && order > prevOrder!) itemActuals = { ...itemActuals, [prevCue.id]: { actualStart: itemActuals[prevCue.id]?.actualStart ?? now, actualEnd: now } };
+      const nextCue = order !== null && session ? session.items.find((i) => i.order === order) : null;
+      if (nextCue) itemActuals = { ...itemActuals, [nextCue.id]: { actualStart: now, actualEnd: null } };
+      return {
+        ...s,
+        activeSessionId,
+        pausedAt: null,
+        itemActuals,
+        progressBySession: { ...s.progressBySession, [activeSessionId]: { currentOrder: order, startedAt: order !== null ? now : null } },
+      };
+    });
   }
 
   function start() {
@@ -174,19 +188,26 @@ export function RehearsalView({ eventId, sessions, onExit }: { eventId: string; 
           does NOT do. This is the one visual element in this feature that
           matters most: Dev's own ask was that a rehearsal mode needs to be
           impossible to mistake for the real console. */}
-      <div
-        className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3 border-b border-black/20"
-        style={{
-          background:
-            "repeating-linear-gradient(135deg, var(--color-status-orange) 0px, var(--color-status-orange) 14px, #1a1206 14px, #1a1206 28px)",
-        }}
-      >
-        <div className="flex items-center gap-2.5 text-background font-semibold">
-          <FlaskConical className="h-4.5 w-4.5 shrink-0" strokeWidth={2.5} />
-          <span className="text-console-sm uppercase tracking-wide bg-background/90 text-status-orange px-2.5 py-1 rounded-chip">
-            Rehearsal Mode: Not Live
+      {/* F14 (2026-10 review): explanatory text now sits on a solid,
+          readable surface; the hazard stripe survives only as a narrow top
+          edge accent. The words carry the mode, not the color alone. */}
+      <div className="sticky top-0 z-30 border-b border-status-orange/40 bg-[#2a1d08]">
+        <div
+          aria-hidden="true"
+          className="h-1.5"
+          style={{
+            background:
+              "repeating-linear-gradient(135deg, var(--color-status-orange) 0px, var(--color-status-orange) 10px, #1a1206 10px, #1a1206 20px)",
+          }}
+        />
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <FlaskConical className="h-4.5 w-4.5 shrink-0 text-status-orange" strokeWidth={2.5} aria-hidden="true" />
+          <span className="text-console-sm font-semibold uppercase tracking-wide text-status-orange shrink-0">
+            Rehearsal · Not live
           </span>
-          <span className="hidden sm:inline text-console-meta text-background/80">
+          {sessions[0]?.eventName && <span data-rehearsal-event className="truncate text-console-sm text-primary">{sessions[0].eventName}</span>}
+          <span className="hidden sm:inline text-console-meta text-primary/85">
             Nothing here reaches a real display, share link, or the real Operator Console.
           </span>
         </div>
@@ -201,6 +222,7 @@ export function RehearsalView({ eventId, sessions, onExit }: { eventId: string; 
             Exit Rehearsal
           </LinkButton>
         )}
+        </div>
       </div>
 
       {runStale && (
@@ -232,8 +254,11 @@ export function RehearsalView({ eventId, sessions, onExit }: { eventId: string; 
         // Operator's real mobile order — would teach the wrong scan
         // pattern, defeating this page's whole purpose as a safe practice
         // run for live muscle memory.
-        <div className="flex-1 lg:grid lg:grid-cols-[1fr_380px] flex flex-col">
-          <div className="order-2 lg:order-1 min-w-0 px-4 sm:px-6 lg:px-10 py-6 lg:py-8">
+        // Review F3: at xl this is now the Console's own three-column
+        // arrangement (Program | Live | Controls) so positions transfer
+        // 1:1 to the real show; lg keeps live+controls stacked on the right.
+        <div className="flex-1 flex flex-col lg:grid lg:grid-cols-[1fr_380px] lg:grid-rows-[auto_1fr] lg:[grid-template-areas:'list_live''list_controls'] xl:grid-cols-[1fr_minmax(340px,0.9fr)_320px] xl:grid-rows-1 xl:[grid-template-areas:'list_live_controls']">
+          <div className="order-3 lg:order-none lg:[grid-area:list] min-w-0 px-4 sm:px-6 xl:px-12 py-6 xl:py-8">
             {sessions.length > 1 && (
               <SessionSelect sessions={sessions} activeSessionId={activeSessionId} onChange={(id) => {
                 setSessionId(id);
@@ -269,7 +294,7 @@ export function RehearsalView({ eventId, sessions, onExit }: { eventId: string; 
             </ul>
           </div>
 
-          <div className="order-1 lg:order-2 lg:border-l border-line-soft min-w-0 px-4 sm:px-6 lg:px-8 py-6 lg:py-8 flex flex-col gap-8">
+          <div className="order-1 lg:order-none lg:[grid-area:live] lg:border-l border-line-soft min-w-0 px-4 sm:px-6 xl:px-10 py-6 xl:py-8 flex flex-col gap-8">
             {state.alert && <AlertBanner alert={state.alert} />}
 
             {/* Phase 7a correction: this used to carry the same
@@ -296,7 +321,11 @@ export function RehearsalView({ eventId, sessions, onExit }: { eventId: string; 
                 </SectionLabel>
                 {state.pausedAt && <OperationalStatus kind="hold" />}
               </div>
-              <div aria-live="polite" aria-atomic="false">
+              {/* R11: the live region holds cue identity only (kicker, title,
+                  presenter), same as Console's LiveDetailsPanel. The ticking
+                  countdown sits outside it so screen readers aren't fed a new
+                  announcement every second. */}
+              <div aria-live="polite" aria-atomic="true">
                 {/* Same kicker line Console's Live Now shows above its own
                     title (components/operator/live-details-panel.tsx) —
                     both read the identical Program.kicker field through
@@ -306,6 +335,9 @@ export function RehearsalView({ eventId, sessions, onExit }: { eventId: string; 
                 <p className="text-console-lg font-semibold text-primary mt-1">
                   {isFinished ? "Rehearsal complete" : live ? live.title : "—"}
                 </p>
+                {live?.presenter && !isFinished && <p className="text-console-sm text-muted mt-2">{live.presenter}</p>}
+              </div>
+              <div>
                 {isFinished && (() => {
                   const sum = completionSummary({ sessionLabel: session?.sessionLabel ?? "", max });
                   return (
@@ -313,6 +345,17 @@ export function RehearsalView({ eventId, sessions, onExit }: { eventId: string; 
                       <p className="text-console-sm text-muted">
                         {sum.cuesCompleted} of {sum.cuesTotal} cues completed. Nothing was sent to any live screen.
                       </p>
+                      {session && (
+                        <SaveRehearsal
+                          key={`${session.id}:${state.itemActuals ? Object.keys(state.itemActuals).length : 0}`}
+                          eventId={eventId}
+                          showId={session.id}
+                          defaultName={`${session.dayLabel} ${session.sessionLabel} rehearsal`}
+                          passes={Object.entries(state.itemActuals ?? {})
+                            .filter(([id, a]) => !!a.actualStart && session.items.some((i) => i.id === id))
+                            .map(([programId, a]) => ({ programId, startedAt: a.actualStart as string, endedAt: a.actualEnd }))}
+                        />
+                      )}
                       <div className="flex gap-3">
                         <Button variant="primary" onClick={reset}>Run again</Button>
                         <LinkButton href={`/e/${eventId}/operator`} variant="secondary">Exit Rehearsal</LinkButton>
@@ -320,8 +363,6 @@ export function RehearsalView({ eventId, sessions, onExit }: { eventId: string; 
                     </div>
                   );
                 })()}
-                {live?.presenter && <p className="text-console-sm text-muted mt-2">{live.presenter}</p>}
-
                 {live && live.type === "item" && live.durationMinutes > 0 && (() => {
                   const severity = countdownSeverity(countdown.remainingSeconds, countdown.isOverrun);
                   return (
@@ -349,7 +390,12 @@ export function RehearsalView({ eventId, sessions, onExit }: { eventId: string; 
 
               <RunPosition next={next} onDeck={onDeck} />
             </section>
+          </div>
 
+          <div className="order-2 lg:order-none lg:[grid-area:controls] lg:border-l xl:border-l border-line-soft min-w-0 px-4 sm:px-6 xl:px-8 py-6 xl:py-8 flex flex-col gap-8">
+            <p className="text-console-sm text-status-orange">
+              Rehearsal · cues and alerts here stay in this tab. No real display changes.
+            </p>
             <section className="flex flex-col gap-3">
               <SectionLabel>Controls</SectionLabel>
               <div className="flex flex-col gap-3">
@@ -364,9 +410,19 @@ export function RehearsalView({ eventId, sessions, onExit }: { eventId: string; 
                     <ChevronRight className="h-4 w-4" strokeWidth={2} />
                   </Button>
                 ) : (
-                  <Button variant="primary" size="lg" onClick={next_} disabled={isFinished}>
-                    Next
-                    <ChevronRight className="h-4 w-4" strokeWidth={2} />
+                  <Button
+                    variant="primary"
+                    size="lg"
+                    onClick={next_}
+                    disabled={isFinished}
+                    className="h-auto min-h-14 py-2.5 flex-col gap-0.5"
+                    aria-label={next ? `Next cue: ${next.title}` : "Next cue"}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      Next cue
+                      <ChevronRight className="h-4 w-4" strokeWidth={2} />
+                    </span>
+                    {next && <span className="text-console-sm font-normal opacity-75 max-w-full truncate">{next.title}</span>}
                   </Button>
                 )}
                 <div className="grid grid-cols-2 gap-3">
