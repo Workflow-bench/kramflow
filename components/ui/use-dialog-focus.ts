@@ -222,7 +222,16 @@ export function useDialogFocus(open: boolean, containerRef: React.RefObject<HTML
       restoreBackground();
       const index = openDialogs.indexOf(container);
       if (index >= 0) openDialogs.splice(index, 1);
-      restoreFocusAfterClose(container, triggerRef.current);
+      // After the commit, not inside it: this cleanup now runs in React's commit (layout phase), and React restores the element that
+      // was focused when the commit began (a control inside this closing dialog) once DOM mutations finish. A microtask runs after
+      // that restore and before any further input, so the opener reliably gets focus back.
+      const trigger = triggerRef.current;
+      // If, by then, the page has deliberately put focus somewhere else (e.g. the section that was just created), leave it there.
+      queueMicrotask(() => {
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && active !== document.body && active.isConnected && !container.contains(active)) return;
+        restoreFocusAfterClose(container, trigger);
+      });
     };
   }, [open, containerRef]);
 }
