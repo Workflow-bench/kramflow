@@ -230,7 +230,10 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
       if (qid && queueRef.current.some((x) => x.id === qid)) saveQueue(removeEntry(queueRef.current, qid));
       const untouched = !!ctx && (revs.current[ctx.dk] ?? 0) === ctx.rev;
       setLateNote(`${a ? `${a.label}: the server confirmed it.` : "A change you made earlier was confirmed by the server."}${ctx && !untouched ? " What you typed since was kept." : ""}`);
-      if (ctx && untouched) { putDraft(ctx.dk, {}); if (dkRef.current === ctx.dk) setForm({}); }
+      // Clear the form only if, at the moment this update applies, the form still belongs to the draft that was confirmed. Checking a ref
+      // here was not enough: right after the view switched to another target the ref can still name the old one, and a blind clear
+      // then blanked the NEW form (its state was written under the old draft key).
+      if (ctx && untouched) { putDraft(ctx.dk, {}); setFormState((cur) => (cur.dk === ctx.dk ? { dk: ctx.dk, data: {} } : cur)); }
     };
   });
   const frozen = useRef<Record<string, Frozen>>({});
@@ -255,7 +258,7 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
         const q = enqueue(queueRef.current, { id: f.id, kind, data, now: Date.now() });
         if (!q.ok) { setNote({ ok: false, text: q.reason === "full" ? "Too many notes are waiting on this device. Send or discard some first. Your text is still here." : "That note can't be kept for later. Nothing was sent and nothing was kept on this device. Your text is still here." }); return; }
         if (!commitQueue(q.list)) { setNote({ ok: false, text: "Couldn't keep this note on this device (storage is unavailable, denied or full). It was NOT saved and NOT sent. Your text is still here." }); return; }
-        if ((revs.current[dk] ?? 0) === sent.current[createKey].rev) { setForm({}); putDraft(dk, {}); }
+        if ((revs.current[dk] ?? 0) === sent.current[createKey].rev) { setFormState((cur) => (cur.dk === sentDk ? { dk: sentDk, data: {} } : cur)); putDraft(sentDk, {}); }
         setNote({ ok: true, text: "You are offline. The note is saved on this device and has NOT been sent. It will be sent when you are back online." });
         return;
       }
@@ -322,7 +325,10 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
   const sendWaitingRef = useRef(sendWaiting);
   useEffect(() => { sendWaitingRef.current = sendWaiting; });
   useEffect(() => {
-    const on = () => void sendWaitingRef.current();
+    // Chrome can fire "online" while navigator.onLine is still false (seen during a reload under network emulation). Starting a send
+    // then marks the note "sending", the request fails without leaving the device, and the note turns into "may or may not have been
+    // saved". Only an online event the browser itself confirms starts a send.
+    const on = () => { if (navigator.onLine) void sendWaitingRef.current(); };
     window.addEventListener("online", on);
     return () => window.removeEventListener("online", on);
   }, []);
