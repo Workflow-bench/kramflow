@@ -153,9 +153,10 @@ describe("runLiveAction event-scoping regressions", () => {
     );
 
     expect(res.status).toBe(200);
-    // Two landing/departure lookups plus the stored item count that bounds traversal.
+    // Two landing/departure lookups plus the stored item count that bounds traversal, plus the one read of cue names for the
+    // execution log (after the write). Every one is scoped to the event AND the session.
     const programQueries = calls.filter((call) => call.table === "programs");
-    expect(programQueries).toHaveLength(3);
+    expect(programQueries).toHaveLength(4);
     for (const query of programQueries) {
       expect(query.filters).toContainEqual(["event_id", "event-a"]);
       expect(query.filters).toContainEqual(["session_id", "session-a"]);
@@ -376,7 +377,7 @@ describe("PATCH entry point after the move to lib/server/live-action.ts", () => 
     requireEventAccess.mockResolvedValue(NextResponse.json({ ok: false }, { status: 403 }));
     const res = await PATCH(actionRequest({ eventId: "event-b", action: "next", maxOrder: 2, clientId: "client-a" }));
     expect(res.status).toBe(403);
-    expect(requireEventAccess).toHaveBeenCalledWith("event-b", "owner");
+    expect(requireEventAccess).toHaveBeenCalledWith("event-b", "viewer"); // the role is only the starting point; the capability for THIS command is checked next (KF-133)
     expect(calls.find((c) => c.table === "live_state" && c.op === "update")).toBeUndefined();
   });
 

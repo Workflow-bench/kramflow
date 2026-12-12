@@ -70,3 +70,31 @@ describe("POST /api/share-links TV code creation", () => {
     spy.mockRestore();
   });
 });
+
+// Inventory KF-287: only an explicit "backstage" request widens what a link may show.
+describe("POST /api/share-links audience", () => {
+  const postWith = (extra: Record<string, unknown>) => POST(new Request("http://x/api/share-links", { method: "POST", body: JSON.stringify({ eventId: "e1", ...extra }) }));
+  it("a default link stores no audience (every reader treats that as public)", async () => {
+    single.mockResolvedValue({ data: { id: "s1" }, error: null });
+    await postWith({});
+    expect(insert.mock.calls[0][0]).not.toHaveProperty("audience");
+  });
+  it("only the exact string 'backstage' makes a backstage link; anything else is public", async () => {
+    single.mockResolvedValue({ data: { id: "s1" }, error: null });
+    for (const v of ["Backstage", "backstage ", true, 1, "admin", null, { a: 1 }]) {
+      insert.mockClear();
+      await postWith({ audience: v });
+      expect(insert.mock.calls[0][0], String(v)).not.toHaveProperty("audience");
+    }
+    insert.mockClear();
+    await postWith({ audience: "backstage" });
+    expect(insert.mock.calls[0][0].audience).toBe("backstage");
+  });
+  it("before the migration, a backstage request is REFUSED (501) and no public link is created in its place", async () => {
+    single.mockResolvedValue({ data: null, error: { code: "PGRST204", message: "Could not find the 'audience' column" } });
+    const res = await postWith({ audience: "backstage" });
+    expect(res.status).toBe(501);
+    expect(insert).toHaveBeenCalledTimes(1); // one attempt, not a retry without the audience
+    expect((await res.json()).error).toMatch(/NOT created/);
+  });
+});

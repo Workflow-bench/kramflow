@@ -1,3 +1,4 @@
+import { driftAgainstPlan } from "@/lib/time-boundaries";
 import { parseTimeLabel } from "@/lib/schedule";
 
 export type ProgramItemType = "item" | "break";
@@ -90,6 +91,11 @@ export interface Session {
   sessionLabel: string;
   items: Program[];
   partitions: Partition[];
+  /** Record facts (inventory KF-021). Absent/null on a database without the prepared migration. */
+  archivedAt?: string | null;
+  archiveReason?: string | null;
+  cancelledAt?: string | null;
+  cancelReason?: string | null;
 }
 
 export type AlertSeverity = "info" | "warning" | "critical";
@@ -143,17 +149,13 @@ export function effectiveNotes(state: LiveState, program: Program): string {
  *  this one comparison, not a cascading whole-rundown projection — "make
  *  sure actual timing really means actual timing," not a scheduling
  *  engine. */
-export function driftMinutes(program: Program, state: LiveState): number | null {
+export function driftMinutes(program: Program, state: LiveState, tz?: string): number | null {
   const scheduled = parseTimeLabel(program.scheduledStart);
   const actualStart = state.itemActuals[program.id]?.actualStart;
   if (scheduled === null || !actualStart) return null;
-  const actual = new Date(actualStart);
-  let diff = actual.getHours() * 60 + actual.getMinutes() - scheduled;
-  // A show that happens to cross midnight shouldn't read as ~23 hours
-  // off — clamp the wrap to the nearer half-day.
-  if (diff > 720) diff -= 1440;
-  if (diff < -720) diff += 1440;
-  return diff;
+  // The planned label is a wall-clock time in the EVENT's zone (KF-102), so the actual instant is read in that zone too, not
+  // in whatever zone this browser happens to be in. A show that crosses midnight is minutes off, not ~23 hours.
+  return driftAgainstPlan(actualStart, scheduled, tz);
 }
 
 function activeProgress(state: LiveState): SessionProgress {

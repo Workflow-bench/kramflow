@@ -4,8 +4,12 @@ import { cn, formatRelativeAge } from "@/lib/utils";
 
 export type ConnectionBadgeStatus = "connected" | "reconnecting" | "disconnected";
 
+// Review F2: "Synced" read as "every screen got it" while a target display
+// sat offline beside it. This badge only knows about *this* console's link
+// to the server, so it says exactly that; display health lives in
+// TargetHealthSummary, never here.
 const COPY: Record<ConnectionBadgeStatus, string> = {
-  connected: "Synced",
+  connected: "Console online",
   reconnecting: "Reconnecting…",
   disconnected: "Disconnected",
 };
@@ -37,6 +41,7 @@ export function ConnectionBadge({
   variant = "console",
   className,
   lastUpdatedAt,
+  quiet = false,
 }: {
   status: ConnectionBadgeStatus;
   variant?: "console" | "stage";
@@ -47,6 +52,9 @@ export function ConnectionBadge({
    *  poll-based freshness signal (Operator Console's Realtime subscription
    *  has no equivalent "last poll" moment to report). */
   lastUpdatedAt?: number | null;
+  /** Console variant: a healthy link renders as plain muted text with the same words and icon, so it does not compete with the page title.
+   *  Reconnecting and disconnected stay filled, coloured and worded, and are never quieted. */
+  quiet?: boolean;
 }) {
   // Ticks once a second only while connected with a known lastUpdatedAt —
   // no interval at all for the console variant or a disconnected stage
@@ -110,7 +118,7 @@ export function ConnectionBadge({
           "fixed z-40 left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-full px-4 py-2 text-caption font-semibold uppercase tracking-wide",
           "shadow-float",
           tone === "orange" && "bg-status-orange text-background",
-          tone === "red" && "bg-status-red text-white",
+          tone === "red" && "bg-danger-solid text-white",
           className
         )}
         style={{ top: "clamp(10px, 1.5vw, 18px)" }}
@@ -130,15 +138,17 @@ export function ConnectionBadge({
     <span
       role="status"
       className={cn(
-        "flex items-center gap-1.5 text-caption font-semibold uppercase tracking-wide px-2.5 py-1 rounded-full shrink-0",
-        tone === "green" && "text-status-green bg-status-green/15",
+        "flex max-w-full items-center gap-1.5 rounded-full shrink-0",
+        // Quiet, healthy: plain muted words at the meta size. Everything else keeps the loud caption treatment.
+        quiet && tone === "green" ? "text-console-meta text-muted-2 px-1" : "text-caption font-semibold uppercase tracking-wide px-2.5 py-1",
+        tone === "green" && !quiet && "text-status-green bg-status-green/15",
         tone === "orange" && "text-status-orange bg-status-orange/15",
         tone === "red" && "text-status-red bg-status-red/15",
         className
       )}
       title={
         status === "connected"
-          ? "Live-synced with the server"
+          ? "This console is connected and your changes are saving. Display health is reported separately."
           : "Lost the live connection to the backend. Actions may not be reaching the server, and this screen may be showing stale data."
       }
     >

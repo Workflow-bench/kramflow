@@ -905,7 +905,7 @@ function StatsSection() {
 const CAPABILITIES = [
   { title: "A real cue sheet, not a timer list", body: "Drag-reorder, bulk edit, and a schedule that recalculates when one item runs long." },
   { title: "Dynamic per-event fields", body: "Mic requirements, slides, lighting, camera angle - the Add Item form adapts to the production." },
-  { title: "Sections within a session", body: "Multi-day, multi-session events with partitions, not one flat list pretending to scale." },
+  { title: "Sections within a session", body: "Multi-day, multi-session events with sections, not one flat list pretending to scale." },
   { title: "No-login venue displays", body: "A share link, QR code, or 6-digit TV code - nobody in the room needs an account." },
   { title: "Rehearsal without the risk", body: "Run the full sequence end to end without ever touching a connected display." },
   { title: "Built for 200+ item events", body: "Not a countdown tool retrofitted with a queue - the queue was the starting point." },

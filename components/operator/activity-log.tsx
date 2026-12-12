@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import type { RealtimePostgresChangesPayload } from "@supabase/supabase-js";
 import { supabaseBrowser, realtimeReady } from "@/lib/supabase/client";
-import { useEventId } from "@/lib/event-context";
+import { useEventClock, useEventId } from "@/lib/event-context";
+import { formatClockTime } from "@/lib/timing";
 import { SectionLabel } from "@/components/ui/section-label";
 
 // Short reverse-chronological list of the last ~20 operator actions — not
@@ -21,12 +22,13 @@ interface ActivityRow {
 
 const LIMIT = 20;
 
-function formatTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+function formatTime(iso: string, clock: { tz?: string; format?: "12h" | "24h" }): string {
+  return formatClockTime(iso, clock); // the EVENT's zone and 12/24-hour choice, not this browser's
 }
 
 export function ActivityLog() {
   const eventId = useEventId();
+  const { timezone, timeFormat } = useEventClock();
   const [rows, setRows] = useState<ActivityRow[]>([]);
 
   useEffect(() => {
@@ -81,7 +83,7 @@ export function ActivityLog() {
       <ul className="mt-3 flex flex-col gap-1.5 max-h-48 overflow-y-auto">
         {rows.map((row) => (
           <li key={row.id} className="flex items-baseline gap-2 text-console-meta">
-            <span className="text-muted-2 tabular-nums shrink-0">{formatTime(row.created_at)}</span>
+            <span className="text-muted-2 tabular-nums shrink-0">{formatTime(row.created_at, { tz: timezone, format: timeFormat })}</span>
             <span className="text-muted truncate">
               {row.detail ?? row.action}
               {/* Pre-migration rows (and renewControl heartbeats, which never

@@ -9,7 +9,11 @@ export interface FormFieldOption {
   label: string;
 }
 
-export type FormFieldType = "text" | "textarea" | "number" | "select" | "checkbox" | "color-swatch" | "duration";
+export type FormFieldType = "text" | "textarea" | "number" | "select" | "checkbox" | "color-swatch" | "duration" | "reference";
+/** What a reference field points at: always something of THIS event (its shows, sections or auditoriums), chosen from that event's own list, never typed. */
+export type ReferenceTarget = "show" | "section" | "auditorium";
+/** The only cue fields that hold an id of another thing; each can only be a reference to its own kind of thing. */
+export const REFERENCE_KEYS: Record<string, ReferenceTarget> = { sessionId: "show", partitionId: "section", auditoriumId: "auditorium" };
 
 export interface FormFieldConfig {
   // A ProgramInput key (name, presenter, videoSidescreen, ...), or one of
@@ -20,13 +24,21 @@ export interface FormFieldConfig {
   type: FormFieldType;
   required: boolean;
   options?: FormFieldOption[];
+  /** Required when type is "reference". */
+  referenceTo?: ReferenceTarget;
   visibleIf?: { field: string; equals: string };
   group: "Basics" | "Presenter" | "Timing" | "Production" | "Remarks";
+  /** Stable department id (KF-024); optional. */
+  departmentId?: "audio" | "lighting" | "playback" | "stage";
 }
 
 export interface EventFormConfig {
   eventName: string;
   fields: FormFieldConfig[];
+  /** Increases each time the definitions change; set by the server. */
+  definitionVersion?: number;
+  /** Set by the server on every save (a fresh id). Absent on a definition saved before revisions existed. */
+  definitionRevision?: string;
 }
 
 // A handful of fields are genuinely DB-required (see lib/validation/program.ts) —
@@ -51,8 +63,8 @@ export const DEFAULT_CONFIG: FormFieldConfig[] = [
       { value: "break", label: "Break" },
     ],
   },
-  { key: "sessionId", label: "Session", type: "select", required: true, group: "Basics" },
-  { key: "partitionId", label: "Section", type: "select", required: false, group: "Basics" },
+  { key: "sessionId", label: "Session", type: "reference", referenceTo: "show", required: true, group: "Basics" },
+  { key: "partitionId", label: "Section", type: "reference", referenceTo: "section", required: false, group: "Basics" },
   { key: "description", label: "Description", type: "text", required: false, group: "Basics" },
   {
     key: "status",
@@ -86,7 +98,7 @@ export const DEFAULT_CONFIG: FormFieldConfig[] = [
       { value: "live_feed", label: "Live Feed" },
     ],
   },
-  { key: "auditoriumId", label: "Auditorium", type: "select", required: false, group: "Production" },
+  { key: "auditoriumId", label: "Auditorium", type: "reference", referenceTo: "auditorium", required: false, group: "Production" },
   { key: "cameraAngle", label: "Camera angle", type: "text", required: false, group: "Production" },
   { key: "hallLights", label: "Hall lights", type: "text", required: false, group: "Production" },
   { key: "stageLights", label: "Stage lights", type: "text", required: false, group: "Production" },
@@ -112,4 +124,58 @@ export const DEFAULT_CONFIG: FormFieldConfig[] = [
 export function resolveVisibility(field: FormFieldConfig, values: Record<string, unknown>): boolean {
   if (!field.visibleIf) return true;
   return values[field.visibleIf.field] === field.visibleIf.equals;
+}
+
+// ---- shared by the cue form, the Form fields preview and the server (one meaning of "empty", "visible" and "arranged") ----
+
+/** The fields the cue form always shows at the top, in this order (then any other required field). */
+export const ESSENTIAL_ORDER = ["name", "type", "sessionId", "partitionId", "status", "duration", "startTime", "endTime"];
+
+/**
+ * Is this field missing? Text is missing when blank after trimming. A yes/no field always has an answer (false counts). A number is missing only when it is not a number (zero counts). An option field is missing
+ * when nothing is chosen.
+ */
+export function isFieldEmpty(field: Pick<FormFieldConfig, "type">, value: unknown): boolean {
+  if (field.type === "checkbox") return false;
+  if (value === null || value === undefined) return true;
+  if (typeof value === "string") return value.trim() === "";
+  if (typeof value === "number") return Number.isNaN(value);
+  return false;
+}
+
+/** The required fields that apply to these values: a field its visibility rule hides is never required, and a missing one is named. */
+export function missingRequired(fields: readonly FormFieldConfig[], values: Record<string, unknown>): FormFieldConfig[] {
+  return fields.filter((f) => resolveVisibility(f, values) && f.required && isFieldEmpty(f, values[f.key]));
+}
+
+/** How the cue form lays fields out: this one function is used by the Add/Edit form AND by the Form fields preview, so they cannot disagree. */
+export function arrangeFields(configFields: readonly FormFieldConfig[], values: Record<string, unknown>): { essential: FormFieldConfig[]; details: FormFieldConfig[]; production: FormFieldConfig[] } {
+  const visible = configFields.filter((f) => resolveVisibility(f, values));
+  const isEssential = (f: FormFieldConfig) => ESSENTIAL_ORDER.includes(f.key) || f.required || ALWAYS_REQUIRED_KEYS.has(f.key);
+  const essential = visible
+    .filter((f) => f.group !== "Production" && isEssential(f))
+    .sort((a, b) => {
+      const ia = ESSENTIAL_ORDER.indexOf(a.key);
+      const ib = ESSENTIAL_ORDER.indexOf(b.key);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    });
+  return { essential, details: visible.filter((f) => f.group !== "Production" && !isEssential(f)), production: visible.filter((f) => f.group === "Production") };
+}
+
+/** Fields whose answer always exists, so "required" changes nothing for them (a yes/no, a duration that counts zero, and the choices that start on a value). */
+export const ALWAYS_ANSWERED_KEYS = new Set(["status", "videoSidescreen", "duration"]);
+export const alwaysAnswered = (f: Pick<FormFieldConfig, "key" | "type">) => f.type === "checkbox" || ALWAYS_ANSWERED_KEYS.has(f.key) || ALWAYS_REQUIRED_KEYS.has(f.key);
+
+/** Person-readable type names. */
+export function typeLabel(f: Pick<FormFieldConfig, "type" | "referenceTo" | "key">): string {
+  switch (f.type) {
+    case "text": return "Short text";
+    case "textarea": return "Long text";
+    case "number": return "Number";
+    case "select": return "Choice from a list";
+    case "checkbox": return "Yes or no";
+    case "color-swatch": return "Colour tag";
+    case "duration": return "Minutes";
+    case "reference": return f.referenceTo === "show" ? "Choice of this event's shows" : f.referenceTo === "section" ? "Choice of this event's sections" : "Choice of this event's auditoriums";
+  }
 }

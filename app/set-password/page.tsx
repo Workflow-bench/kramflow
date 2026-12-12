@@ -88,7 +88,7 @@ function SetPasswordForm() {
           type="button"
           onClick={handleLogout}
           disabled={loggingOut}
-          className="text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex items-center min-h-6 [@media(pointer:coarse)]:min-h-11 text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-50"
         >
           Not you? Log out
         </button>

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { lockGuard } from "@/lib/server/row-locks";
 import { requireEventAccess } from "@/lib/server/require-event-access";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { logActivityAs } from "@/lib/server/activity-log";
@@ -35,6 +36,8 @@ export async function POST(request: Request) {
   }
 
   const supabase = supabaseAdmin();
+  const locked = await lockGuard(supabase, auth.eventId, [id], auth.userId);
+  if (locked) return locked;
 
   const { data: ownedProgram, error: ownedError } = await supabase
     .from("programs")
@@ -59,7 +62,7 @@ export async function POST(request: Request) {
       console.error(partitionError);
       return NextResponse.json({ ok: false, error: "Something went wrong. Try again." }, { status: 500 });
     }
-    if (!ownedPartition) return NextResponse.json({ ok: false, error: "Partition not found" }, { status: 404 });
+    if (!ownedPartition) return NextResponse.json({ ok: false, error: "Section not found" }, { status: 404 });
   }
 
   const { error } = await supabase.rpc("move_program", {

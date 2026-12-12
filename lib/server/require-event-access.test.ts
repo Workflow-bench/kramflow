@@ -9,7 +9,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 let mockUser: Record<string, unknown> | null;
 let event: { id: string; owner_id: string } | null;
-let collaborator: { role: string } | null;
+let collaborator: { role: string; status?: string } | null;
+const filters: [string, unknown][] = [];
 
 function userWith(id: string, mustChangePassword: boolean) {
   return { id, email: `${id}@example.com`, app_metadata: { must_change_password: mustChangePassword } };
@@ -23,7 +24,13 @@ vi.mock("@/lib/supabase/server", () => ({
     from: (table: string) => ({
       select: () => ({
         eq: () => ({
-          eq: () => ({ maybeSingle: async () => ({ data: collaborator, error: null }) }),
+          // membership lookup: .eq(event).eq(user).eq(status); the stand-in honours the status filter like the table would
+          eq: () => ({
+            eq: (column: string, value: unknown) => {
+              filters.push([column, value]);
+              return { maybeSingle: async () => ({ data: collaborator && (collaborator.status ?? "accepted") === value ? collaborator : null, error: null }) };
+            },
+          }),
           maybeSingle: async () => ({ data: table === "events" ? event : null, error: null }),
         }),
       }),
@@ -37,6 +44,7 @@ beforeEach(() => {
   mockUser = null;
   event = { id: "event-a", owner_id: "owner-1" };
   collaborator = null;
+  filters.length = 0;
 });
 
 describe("requireEventAccess — must_change_password boundary", () => {
@@ -98,5 +106,15 @@ describe("requireEventAccess — role matrix (unaffected by this fix, guarded ag
     mockUser = null;
     const res = await requireEventAccess("event-a", "viewer");
     expect((res as Response).status).toBe(401);
+  });
+});
+
+describe("requireEventAccess — only an accepted membership grants access", () => {
+  it("a pending row that carries this user id is refused like no row at all, even for reading", async () => {
+    mockUser = userWith("collab-1", false);
+    collaborator = { role: "editor", status: "pending" };
+    const res = await requireEventAccess("event-a", "viewer");
+    expect((res as Response).status).toBe(404);
+    expect(filters).toEqual([["status", "accepted"]]);
   });
 });

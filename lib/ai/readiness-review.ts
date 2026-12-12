@@ -23,6 +23,10 @@ export interface ReviewItem {
   remarks: string | null;
   presenter_requirement: string | null;
   status: string;
+  /** Context the schedule checks need (all optional: when absent the checks say what they cannot establish). */
+  time_is_computed?: boolean;
+  auditorium_id?: string | null;
+  partition_id?: string | null;
 }
 
 export const readinessReviewSchema = z.object({

@@ -1,4 +1,5 @@
 import type { Program, Session } from "@/lib/types";
+import { formatStyle, normalizeFormat } from "@/lib/display-engine/format";
 import type { DisplayProfile, WidgetType } from "@/lib/display-engine/types";
 import { getZoneTemplate } from "@/lib/display-engine/types";
 import type { StageStatus } from "@/components/display-engine/stage-status-pill";
@@ -67,11 +68,12 @@ function renderWidget(widget: WidgetType | null | undefined, data: CustomLayoutD
 export function CustomLayoutRenderer({ profile, data }: { profile: DisplayProfile; data: CustomLayoutData }) {
   const template = getZoneTemplate(profile.template);
   const close = profile.viewingDistance === "close";
+  const fmt = formatStyle(normalizeFormat(profile.format));
 
   return (
     <div
-      className={cn("flex-1 grid gap-10 min-h-0 mt-8", TEMPLATE_GRID_CLASS[template.id])}
-      style={profile.accentColor ? ({ "--color-accent": profile.accentColor } as React.CSSProperties) : undefined}
+      className={cn("flex-1 grid gap-10 min-h-0 mt-8", TEMPLATE_GRID_CLASS[template.id], fmt.className)}
+      style={{ ...(profile.accentColor ? { "--color-accent": profile.accentColor } : {}), ...fmt.style } as React.CSSProperties}
     >
       {template.zones.map((zone) => {
         const widget = profile.zones[zone.id];

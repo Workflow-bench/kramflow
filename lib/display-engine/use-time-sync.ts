@@ -1,72 +1,34 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { requestLiveClockSync, useLiveClock } from "@/lib/time-reference/use-live-clock";
 
-const SAMPLE_COUNT = 5;
-const RESYNC_INTERVAL_MS = 5 * 60 * 1000;
-
-interface TimeSyncResult {
-  /** Milliseconds to add to Date.now() to get the server's clock. */
-  offsetMs: number;
-  /** Estimated one-way network latency from the best sample, in ms. */
+// KF-003 compatibility adapter. Time sampling now lives in one shared
+// per-document reference (lib/time-reference/reference-clock.ts) instead of
+// each display page and use-register-display running its own five-sample
+// burst. Kept only for the display registry heartbeat, which reports the
+// latency estimate and asks for a resync on mount.
+//
+// It deliberately exposes no offset: live timers read the corrected "now"
+// from useLiveClock() directly, so there is nothing to add an offset to
+// (adding one would apply the correction twice).
+//
+// `resync` is called automatically by use-register-display, so it maps to
+// the AUTOMATIC request (paced by the failure backoff), never to the
+// operator's manual Retry (KF-003 R1).
+export interface TimeSyncResult {
+  /** Estimated one-way latency (half the accepted sample's round trip), in ms. */
   latencyMs: number | null;
-  syncedAt: number | null;
+  /** True once a server sample has been accepted in this document. */
+  synced: boolean;
+  /** Ask for a fresh reference; paced by the shared clock's backoff and skipped while one is recent. */
+  resync: () => void;
 }
 
-async function sampleOnce(): Promise<{ offsetMs: number; roundTripMs: number } | null> {
-  const t0 = Date.now();
-  try {
-    const res = await fetch("/api/display-engine/time", { cache: "no-store" });
-    const t1 = Date.now();
-    const { serverTime } = (await res.json()) as { serverTime: number };
-    const roundTripMs = t1 - t0;
-    // Cristian's algorithm: assume the request and response legs took
-    // roughly equal time, so the server's clock at t1 was serverTime +
-    // half the round trip.
-    const estimatedServerNow = serverTime + roundTripMs / 2;
-    return { offsetMs: estimatedServerNow - t1, roundTripMs };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Estimates the offset between this device's clock and the server's, so
- * every connected display agrees on "now" even if a device's system clock
- * has drifted. Not cryptographically rigorous — just enough to keep
- * countdowns visually in lockstep across a room of TVs.
- */
-export function useTimeSync(): TimeSyncResult & { resync: () => void } {
-  const [result, setResult] = useState<TimeSyncResult>({ offsetMs: 0, latencyMs: null, syncedAt: null });
-  const runningRef = useRef(false);
-
-  const resync = useCallback(() => {
-    if (runningRef.current) return;
-    runningRef.current = true;
-
-    (async () => {
-      const samples: { offsetMs: number; roundTripMs: number }[] = [];
-      for (let i = 0; i < SAMPLE_COUNT; i++) {
-        const sample = await sampleOnce();
-        if (sample) samples.push(sample);
-      }
-      runningRef.current = false;
-      if (samples.length === 0) return;
-      const best = samples.reduce((a, b) => (b.roundTripMs < a.roundTripMs ? b : a));
-      setResult({ offsetMs: best.offsetMs, latencyMs: best.roundTripMs / 2, syncedAt: Date.now() });
-    })();
-  }, []);
-
-  useEffect(() => {
-    resync();
-    const interval = setInterval(resync, RESYNC_INTERVAL_MS);
-    return () => clearInterval(interval);
-  }, [resync]);
-
-  return { ...result, resync };
-}
-
-/** Given an offset from useTimeSync(), returns the current server-synced timestamp. */
-export function syncedNow(offsetMs: number): number {
-  return Date.now() + offsetMs;
+export function useTimeSync(): TimeSyncResult {
+  const clock = useLiveClock();
+  return {
+    latencyMs: clock?.rttMs != null ? clock.rttMs / 2 : null,
+    synced: clock !== null && clock.status !== "unsynchronized",
+    resync: requestLiveClockSync,
+  };
 }

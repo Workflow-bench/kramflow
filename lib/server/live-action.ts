@@ -2,11 +2,23 @@
 // route modules may export only HTTP handlers and route config; the generated
 // route type-check rejects other named exports (build failure found at 47f25f1).
 // app/api/live/route.ts re-exports PATCH only.
-import { NextResponse } from "next/server";
-import { requireEventAccess } from "@/lib/server/require-event-access";
+import { NextResponse, after } from "next/server";
+import { authenticateLive, authorizeTargets, type LiveAccess } from "@/lib/server/live-auth";
+import { liveTargetsFor, capabilityForLiveAction } from "@/lib/domain/live-capabilities";
+import { can } from "@/lib/domain/capabilities";
+import { applyCueNote } from "@/lib/server/live-cue-note";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { logActivity, logActivityAs } from "@/lib/server/activity-log";
 import type { Alert } from "@/lib/types";
+import { claimDetail, deviceLabel } from "@/lib/control-authority";
+import { endLiveRun, getRunningRun, startLiveRun } from "@/lib/server/runs";
+import { getUserDisplayName } from "@/lib/server/user-display-name";
+import { casUpdateProgram } from "@/lib/server/program-write";
+import { notEnabled } from "@/lib/server/db-errors";
+import { appendRunEvents, withBudget, type RunEventContext } from "@/lib/server/run-log";
+import { diffActuals, passedOver, type RunEventInput } from "@/lib/plan/execution-log";
+import { fetchSessions } from "@/lib/data/sessions";
+import { applyWithReceipt, commandPayloadHash, COMMAND_ID, readReceipt, receiptsEnabled } from "@/lib/server/live-command-receipts";
 
 // Single PATCH endpoint for every live-state mutation (start/next/previous/
 // jumpTo/finish/togglePause/setAlert/dismissAlert/setNotes/selectSession/
@@ -19,6 +31,8 @@ import type { Alert } from "@/lib/types";
 interface ItemActual {
   actualStart: string | null;
   actualEnd: string | null;
+  /** One performance of the cue in this run (KF-142). A repeat arrival gets a NEW id; the earlier pass stays in the log. */
+  occurrenceId?: string;
 }
 
 interface LiveStateRow {
@@ -59,6 +73,9 @@ const LOCKED_ACTIONS = new Set([
   "reset",
   "resetSession",
   "correctTimer",
+  "handoffControl",
+  "skipCue",
+  "cutCue",
 ]);
 
 // "+30" reads as "give the live item 30 more seconds" — signed seconds
@@ -83,6 +100,74 @@ function isControllerActive(row: LiveStateRow): boolean {
   if (!row.controller_id || !row.controller_claimed_at) return false;
   return Date.now() - Date.parse(row.controller_claimed_at) < CONTROLLER_STALE_MS;
 }
+
+// What the operator was looking at when they pressed the button (KF-133). Optional for older
+// callers; when present it is checked on the server against the row it just read, so a press made
+// on a stale screen is refused instead of acting on a different cue. Never inferred from "latest state".
+interface Expected {
+  sessionId?: string | null;
+  order?: number | null;
+  paused?: boolean;
+  /** The live RUN this screen believes it is driving (KF-133). Checked against the running run, and refused when it cannot be checked. */
+  runId?: string | null;
+}
+
+function parseExpected(raw: unknown): Expected | null | "invalid" {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) return "invalid";
+  const r = raw as Record<string, unknown>;
+  const out: Expected = {};
+  if ("sessionId" in r) {
+    if (r.sessionId !== null && typeof r.sessionId !== "string") return "invalid";
+    out.sessionId = r.sessionId as string | null;
+  }
+  if ("order" in r) {
+    if (r.order !== null && !(typeof r.order === "number" && Number.isInteger(r.order))) return "invalid";
+    out.order = r.order as number | null;
+  }
+  if ("paused" in r) {
+    if (typeof r.paused !== "boolean") return "invalid";
+    out.paused = r.paused;
+  }
+  if ("runId" in r) {
+    if (r.runId !== null && !(typeof r.runId === "string" && COMMAND_ID.test(r.runId))) return "invalid";
+    out.runId = r.runId as string | null;
+  }
+  return out;
+}
+
+function stateChanged(
+  expected: Expected,
+  current: { active_session_id: string | null; paused_at: string | null; progress_by_session: LiveStateRow["progress_by_session"] }
+): boolean {
+  if ("sessionId" in expected && (expected.sessionId ?? null) !== (current.active_session_id ?? null)) return true;
+  if ("order" in expected) {
+    const order = current.progress_by_session[current.active_session_id ?? ""]?.currentOrder ?? null;
+    if ((expected.order ?? null) !== order) return true;
+  }
+  if ("paused" in expected && expected.paused !== !!current.paused_at) return true;
+  return false;
+}
+
+/** How long the answer to a command waits for its execution record. Small on purpose (KF-257); see the comment where it is used. */
+export const EXECUTION_WAIT_MS = 250;
+
+/** What a Cut did to the PLAN, apart from moving the show. `why` is present only when it did not. */
+/** Fail closed: a show-scoped note cannot be fenced against its cue without the prepared function. Nothing was written. */
+function cueFenceUnavailable() {
+  return NextResponse.json({ ok: false, code: "cue_fence_unavailable", error: "Notes for a single show can't be saved until the database update is installed. Ask the event owner." }, { status: 503 });
+}
+
+export interface PlanCutResult {
+  recorded: boolean;
+  programId: string;
+  cueName: string | null;
+  /** The reason is stored with the cancelled cue (false before the planning migration: it is then only in the run record). */
+  reasonStored?: boolean;
+  why?: "changed" | "error" | "missing";
+}
+const REASON_MIN = 3;
+const REASON_MAX = 200;
 
 // item_actuals is keyed by programs.id (stable across reorders), but every
 // action here only ever knows a *position* (currentOrder, the caller's
@@ -176,7 +261,7 @@ function withArrival(
   now: string
 ): Record<string, ItemActual> {
   if (!programId) return itemActuals;
-  return { ...itemActuals, [programId]: { actualStart: now, actualEnd: null } };
+  return { ...itemActuals, [programId]: { actualStart: now, actualEnd: null, occurrenceId: crypto.randomUUID() } };
 }
 
 // Forward progress *away* from an item — stamp actualEnd, keep whatever
@@ -189,7 +274,7 @@ function withDeparture(
 ): Record<string, ItemActual> {
   if (!programId) return itemActuals;
   const existing = itemActuals[programId];
-  return { ...itemActuals, [programId]: { actualStart: existing?.actualStart ?? now, actualEnd: now } };
+  return { ...itemActuals, [programId]: { actualStart: existing?.actualStart ?? now, actualEnd: now, ...(existing?.occurrenceId ? { occurrenceId: existing.occurrenceId } : {}) } };
 }
 
 export async function runLiveAction(request: Request, trustedActor?: LiveActionActor) {
@@ -206,8 +291,10 @@ export async function runLiveAction(request: Request, trustedActor?: LiveActionA
   }
 
   const eventId = body.eventId;
-  const auth =
-    trustedActor ?? (await requireEventAccess(typeof eventId === "string" ? eventId : null, "owner"));
+  // Step 1: who is this (membership, grants). Capability is decided LATER, from the live row this very request will write against
+  // (Batch 2 R1 F1): an earlier, separate read could name a different show by the time the write happens. A trusted adapter has
+  // already authenticated its own credential.
+  const auth: LiveActionActor | LiveAccess | NextResponse = trustedActor ?? (await authenticateLive(typeof eventId === "string" ? eventId : null));
   if (auth instanceof NextResponse) return auth;
   // A trusted adapter must not be able to reuse its authentication for a
   // different event by changing only the request body.
@@ -228,6 +315,69 @@ export async function runLiveAction(request: Request, trustedActor?: LiveActionA
     current.progress_by_session[current.active_session_id ?? ""] ?? { currentOrder: null, startedAt: null };
 
   const clientId = typeof body.clientId === "string" ? body.clientId : null;
+  // A stable identity for ONE logical command, chosen by the sender before the first attempt and kept
+  // across retries (KF-134). Optional: without it the route behaves as it always has.
+  const commandId = body.commandId === undefined || body.commandId === null ? null : typeof body.commandId === "string" && COMMAND_ID.test(body.commandId) ? body.commandId.toLowerCase() : "invalid";
+  if (commandId === "invalid") return NextResponse.json({ ok: false, code: "bad_command_id", error: "commandId must be a UUID." }, { status: 400 });
+  const expected = parseExpected(body.expected);
+  if (expected === "invalid") return NextResponse.json({ ok: false, code: "bad_expected", error: "expected is malformed." }, { status: 400 });
+
+  // Idempotent path (gated; see lib/server/live-command-receipts.ts). Answered BEFORE the lease and
+  // expected-state checks: a repeat of a command that already applied must be recognised as that
+  // command, not refused because the show has meanwhile moved on.
+  const actorKey = auth.userId ?? `integration:${"actorName" in auth && auth.actorName ? auth.actorName : "api"}`;
+  // `requireReceipt` is transport metadata (not part of the command's identity): this command may ONLY be
+  // applied atomically with its receipt, never by the ordinary write. The sender sets it on a command it may
+  // later send again, so a later send-again cannot apply twice. Enforced here, per command, before any read
+  // that could lead to a write; cached capability on the client is only a hint.
+  const requireReceipt = body.requireReceipt === true;
+  if (requireReceipt && commandId === null) {
+    return NextResponse.json({ ok: false, code: "bad_command_id", error: "A command that requires a receipt needs a command id." }, { status: 400 });
+  }
+  const receiptsRefusal = () =>
+    NextResponse.json(
+      { ok: false, code: "receipts_required", error: "This request needs an atomic receipt and the server cannot keep one right now. This attempt was refused and wrote nothing; it says nothing about an earlier attempt of the same command." },
+      { status: 409 }
+    );
+  const useReceipts = commandId !== null && receiptsEnabled();
+  if (requireReceipt && !useReceipts) return receiptsRefusal();
+  const payloadHash = useReceipts ? commandPayloadHash({ eventId: auth.eventId, actor: actorKey, clientId, action, body }) : null;
+  if (useReceipts && commandId) {
+    const found = await readReceipt(supabase, auth.eventId, commandId);
+    if (found.kind === "found") {
+      const r = found.receipt;
+      if (r.actor === actorKey && r.clientId === clientId && r.action === action && r.payloadHash === payloadHash) {
+        return NextResponse.json({ ok: true, replayed: true, receipt: { idempotent: true, commandId, appliedVersion: r.appliedVersion }, state: current });
+      }
+      return NextResponse.json({ ok: false, code: "command_id_reused", error: "That command id was already used for a different command." }, { status: 409 });
+    }
+    if (found.kind === "error") return NextResponse.json({ ok: false, error: "Something went wrong. Try again." }, { status: 500 });
+    if (found.kind === "unavailable" && requireReceipt) return receiptsRefusal();
+  }
+
+  // Step 2: authorize what this command actually changes, against the SAME row (`current`) the write below is guarded by. The cue a note
+  // belongs to is read from the cue's own row. Replay of an already-applied command was answered above (same actor, same payload); a
+  // command that has NOT applied is judged here, so a show-scoped member can never reach another show by naming it.
+  // Batch 2 R2: a note's target is the cue's CURRENT show, which can change (planning editor) without touching live_state.version. For a
+  // caller whose right depends on that show, the cue's identity, event, show and version are read here and then fenced inside the same
+  // database transaction as the note write (apply_cue_note). A caller with the capability event-wide does not depend on the cue's show.
+  let cueFence: { programId: string; sessionId: string; version: number } | null = null;
+  if ("grants" in auth) {
+    let cueShow: string | null = null;
+    if (action === "setNotes" && typeof body.programId === "string") {
+      const { data: cue, error: cueError } = await supabase.from("programs").select("session_id, version").eq("id", body.programId).eq("event_id", auth.eventId).maybeSingle();
+      if (cueError) return NextResponse.json({ ok: false, error: "Something went wrong. Try again." }, { status: 500 });
+      if (!cue) return NextResponse.json({ ok: false, error: "That cue isn't part of this event." }, { status: 404 });
+      const c = cue as { session_id: string; version: number };
+      cueShow = c.session_id;
+      if (!can(auth.grants, capabilityForLiveAction(action), { kind: "event", id: auth.eventId })) {
+        if (typeof c.version !== "number") return cueFenceUnavailable();
+        cueFence = { programId: body.programId, sessionId: c.session_id, version: c.version };
+      }
+    }
+    const denied = authorizeTargets(auth, action, liveTargetsFor(action, body, current.active_session_id, cueShow));
+    if (denied) return denied;
+  }
 
   // Enforced here, not just hinted at client-side — the client's own lock
   // check (components/operator/controls-panel.tsx) is a UX nicety so a
@@ -244,18 +394,60 @@ export async function runLiveAction(request: Request, trustedActor?: LiveActionA
     return NextResponse.json({ ok: false, error: "locked", controllerId: current.controller_id }, { status: 423 });
   }
 
+  // The press was made on a screen that no longer matches the show: refuse, write nothing, say so.
+  if (LOCKED_ACTIONS.has(action) && expected && stateChanged(expected, current)) {
+    return NextResponse.json(
+      { ok: false, code: "state_changed", error: "The show moved on since you pressed this. Check the screen, then press again.", state: current },
+      { status: 409 }
+    );
+  }
+
+  // Which RUN the screen believed it was driving (KF-133/253). Checked against the running live run for the active show. When
+  // the screen names a run and the server cannot establish which run is live (the read failed, the table is gone), the command
+  // is refused: an unverifiable context is not a verified one.
+  if (LOCKED_ACTIONS.has(action) && expected && "runId" in expected && expected.runId) {
+    const showNow = current.active_session_id;
+    const live = showNow ? await getRunningRun(supabase, auth.eventId, showNow) : null;
+    if (!live || !live.enabled || !live.ok) {
+      return NextResponse.json({ ok: false, code: "context_unverifiable", error: "Couldn't confirm which run this screen is driving, so nothing was done. Check the screen, then try again.", state: current }, { status: 409 });
+    }
+    if (!live.value || live.value.id !== expected.runId) {
+      return NextResponse.json({ ok: false, code: "state_changed", error: "This screen is following a different run than the one that is live now. Check the screen, then press again.", state: current }, { status: 409 });
+    }
+  }
+
   let patch: Partial<LiveStateRow> = {};
   let detail = "";
+  // Side effects to do AFTER the command is accepted (best effort, never part of the acceptance).
+  let skipped: { kind: "skip" | "cut"; programId: string | null; reason: string }[] = [];
+  let forwardJump: { from: number; to: number; reason: string | null } | null = null;
+  const reasonOf = (): string | null => {
+    const r = typeof body.reason === "string" ? body.reason.replace(/\s+/g, " ").trim() : "";
+    return r ? r.slice(0, REASON_MAX) : null;
+  };
 
   switch (action) {
     case "claimControl": {
       if (!clientId) return NextResponse.json({ ok: false }, { status: 400 });
       const force = body.force === true;
-      if (isControllerActive(current) && current.controller_id !== clientId && !force) {
+      const heldByOther = isControllerActive(current) && current.controller_id !== clientId;
+      if (heldByOther && !force) {
         return NextResponse.json({ ok: false, error: "locked", controllerId: current.controller_id }, { status: 423 });
       }
+      // Taking a live lease from someone who still holds it needs a stated reason, recorded with who
+      // it was taken from. An abandoned lease (stale heartbeat) is claimed like a free one.
+      let reason: string | null = null;
+      if (heldByOther) {
+        reason = typeof body.reason === "string" ? body.reason.replace(/\s+/g, " ").trim() : "";
+        if (reason.length < REASON_MIN || reason.length > REASON_MAX) {
+          return NextResponse.json(
+            { ok: false, code: "reason_required", error: `Say why you are taking control (${REASON_MIN}–${REASON_MAX} characters).` },
+            { status: 400 }
+          );
+        }
+      }
       patch = { controller_id: clientId, controller_claimed_at: new Date().toISOString() };
-      detail = "Took control";
+      detail = claimDetail(heldByOther ? "Took control by takeover" : "Took control", clientId, { from: heldByOther ? current.controller_id : null, reason });
       break;
     }
     case "renewControl": {
@@ -273,7 +465,41 @@ export async function runLiveAction(request: Request, trustedActor?: LiveActionA
         return NextResponse.json({ ok: true, noop: true });
       }
       patch = { controller_id: null, controller_claimed_at: null };
-      detail = "Released control";
+      detail = claimDetail("Released control", clientId);
+      break;
+    }
+    // Ask the current holder to hand over (KF-132). Advisory: it changes no live state and grants
+    // nothing. It is an audit row the holder's screen turns into a prompt; the holder's own
+    // handoffControl, or a takeover with a reason, is what moves the lease.
+    case "requestControl": {
+      if (!clientId || !auth.userId) return NextResponse.json({ ok: false }, { status: 400 });
+      if (!isControllerActive(current) || current.controller_id === clientId) {
+        return NextResponse.json({ ok: true, noop: true, reason: current.controller_id === clientId && isControllerActive(current) ? "you_hold_it" : "nobody_holds_it" });
+      }
+      const note = typeof body.reason === "string" ? body.reason.replace(/\s+/g, " ").trim().slice(0, REASON_MAX) : "";
+      await logActivityAs(supabase, auth.eventId, auth.userId, "requestControl", claimDetail(`Asked for control from ${deviceLabel(current.controller_id!)}${note ? `: ${note}` : ""}`, clientId));
+      return NextResponse.json({ ok: true, requested: true });
+    }
+    // The holder hands the lease to the device that asked for it: one compare-and-swap, so the old
+    // holder stops being able to command in the same write that makes the new holder current.
+    case "handoffControl": {
+      const to = typeof body.toClientId === "string" ? body.toClientId : null;
+      if (!clientId) return NextResponse.json({ ok: false }, { status: 400 });
+      if (!to || !/^op-[a-z0-9]{1,24}$/i.test(to)) return NextResponse.json({ ok: false, code: "bad_target", error: "toClientId is malformed." }, { status: 400 });
+      // (the lease check above already refused anyone but the active holder)
+      const { data: asked } = await supabase
+        .from("activity_log")
+        .select("detail, created_at")
+        .eq("event_id", auth.eventId)
+        .eq("action", "requestControl")
+        .order("created_at", { ascending: false })
+        .limit(20);
+      const recent = (asked ?? []).some((r: { detail: string | null; created_at: string }) => (r.detail ?? "").includes(`[device ${to}]`) && Date.now() - Date.parse(r.created_at) < 5 * 60_000);
+      if (!recent) {
+        return NextResponse.json({ ok: false, code: "no_request", error: "That device has not asked for control (or asked too long ago)." }, { status: 409 });
+      }
+      patch = { controller_id: to, controller_claimed_at: new Date().toISOString() };
+      detail = `${claimDetail(`Handed control to ${deviceLabel(to)}`, clientId)} [to ${to}]`;
       break;
     }
     case "selectSession": {
@@ -401,6 +627,48 @@ export async function runLiveAction(request: Request, trustedActor?: LiveActionA
         item_actuals: itemActuals,
       };
       detail = `Jumped to item ${order}`;
+      // A forward jump passes cues without performing them: say so, with the reason if one was given (KF-142). Computed after
+      // the write, from what had actually been performed in this run.
+      if (isForward && currentOrder !== null) forwardJump = { from: currentOrder, to: order, reason: reasonOf() };
+      break;
+    }
+    // Skip and Cut (KF-105/136): the NEXT cue is not performed in this run. Both move the show past it in one command, with a
+    // stated reason; the passed cue gets no actual time, so the projection no longer counts its planned time.
+    //   skipCue - an EXECUTION decision for this run only. The plan is untouched.
+    //   cutCue  - the same movement, and the cue is also CANCELLED in the plan with the reason (recoverable: Reinstate).
+    case "skipCue":
+    case "cutCue": {
+      const reason = reasonOf();
+      if (!reason || reason.length < REASON_MIN) {
+        return NextResponse.json({ ok: false, code: "reason_required", error: `Say why (${REASON_MIN}–${REASON_MAX} characters).` }, { status: 400 });
+      }
+      const maxOrder = await storedItemCount(supabase, auth.eventId, current.active_session_id);
+      if (maxOrder === null) return NextResponse.json({ ok: false, error: "Session not found" }, { status: 404 });
+      const { currentOrder } = activeProgress();
+      if (currentOrder === null || currentOrder >= maxOrder) {
+        return NextResponse.json({ ok: false, code: "nothing_to_skip", error: "There is no next cue to skip." }, { status: 409 });
+      }
+      const now = new Date().toISOString();
+      const [departureId, skippedId, landingId] = await Promise.all([
+        programIdAtOrder(supabase, auth.eventId, current.active_session_id, currentOrder),
+        programIdAtOrder(supabase, auth.eventId, current.active_session_id, currentOrder + 1),
+        currentOrder + 2 <= maxOrder ? programIdAtOrder(supabase, auth.eventId, current.active_session_id, currentOrder + 2) : Promise.resolve(null),
+      ]);
+      const lastCue = currentOrder + 1 === maxOrder;
+      if (skippedId === null || (!lastCue && landingId === null)) {
+        return NextResponse.json({ ok: false, error: "The next item is missing from this session." }, { status: 409 });
+      }
+      const afterDeparture = withDeparture(current.item_actuals, departureId, now);
+      patch = {
+        progress_by_session: {
+          ...current.progress_by_session,
+          [current.active_session_id ?? ""]: lastCue ? { currentOrder: maxOrder + 1, startedAt: null } : { currentOrder: currentOrder + 2, startedAt: now },
+        },
+        paused_at: null,
+        item_actuals: lastCue ? afterDeparture : withArrival(afterDeparture, landingId, now),
+      };
+      skipped = [{ kind: action === "cutCue" ? "cut" : "skip", programId: skippedId, reason }];
+      detail = `${action === "cutCue" ? "Cut" : "Skipped"} item ${currentOrder + 1}: ${reason}`;
       break;
     }
     case "finish": {
@@ -585,17 +853,177 @@ export async function runLiveAction(request: Request, trustedActor?: LiveActionA
   // via the exact same mapRow() the Realtime handler already uses — one
   // mapping function, two places it gets called from, not two competing
   // implementations of "what does a live_state row mean."
-  const { data: updated, error: updateError } = await supabase
-    .from("live_state")
-    .update({ ...patch, version: current.version + 1 })
-    .eq("event_id", auth.eventId)
-    .eq("version", current.version)
-    .select("*");
-  if (updateError) {
-    return NextResponse.json({ ok: false, error: updateError.message }, { status: 500 });
+  let updated: Record<string, unknown>[] | null = null;
+  let receipt: { idempotent: boolean; commandId?: string; appliedVersion?: number; note?: string } | undefined;
+  if (cueFence) {
+    // The cue's show/version and the note are written in ONE transaction; a missing function refuses (nothing written), never a free-standing write.
+    const r = await applyCueNote(supabase, {
+      eventId: auth.eventId, programId: cueFence.programId, sessionId: cueFence.sessionId, programVersion: cueFence.version,
+      expectedVersion: current.version, patch: patch as Record<string, unknown>,
+      receipt: useReceipts && commandId && payloadHash ? { commandId, actor: actorKey, clientId, action, payloadHash } : null,
+    });
+    if (r.kind === "applied") {
+      updated = [r.state];
+      receipt = commandId ? (useReceipts ? { idempotent: true, commandId, appliedVersion: r.version } : { idempotent: false, commandId }) : undefined;
+    } else if (r.kind === "replayed") {
+      return NextResponse.json({ ok: true, replayed: true, receipt: { idempotent: true, commandId, appliedVersion: r.version }, state: r.state ?? current });
+    } else if (r.kind === "conflict") {
+      return NextResponse.json({ ok: false, code: "version_conflict", error: "The live state changed. Try again." }, { status: 409 });
+    } else if (r.kind === "mismatch") {
+      return NextResponse.json({ ok: false, code: "command_id_reused", error: "That command id was already used for a different command." }, { status: 409 });
+    } else if (r.kind === "cue_changed") {
+      return NextResponse.json({ ok: false, code: "cue_changed", error: "That cue changed while you were editing it. Reload and try again." }, { status: 409 });
+    } else if (r.kind === "cue_missing") {
+      return NextResponse.json({ ok: false, error: "That cue isn't part of this event." }, { status: 404 });
+    } else if (r.kind === "unavailable") {
+      return cueFenceUnavailable();
+    } else {
+      return NextResponse.json({ ok: false, error: "Something went wrong. Try again." }, { status: 500 });
+    }
+  } else if (useReceipts && commandId && payloadHash) {
+    // Receipt and compare-and-swap in ONE database call, so "this command id applied" and "the show
+    // advanced" are a single fact.
+    const r = await applyWithReceipt(supabase, { eventId: auth.eventId, commandId, actor: actorKey, clientId, action, payloadHash, expectedVersion: current.version, patch: patch as Record<string, unknown> });
+    if (r.kind === "applied") {
+      updated = [r.state];
+      receipt = { idempotent: true, commandId, appliedVersion: r.version };
+    } else if (r.kind === "replayed") {
+      return NextResponse.json({ ok: true, replayed: true, receipt: { idempotent: true, commandId, appliedVersion: r.version }, state: r.state ?? current });
+    } else if (r.kind === "conflict") {
+      return NextResponse.json({ ok: false, code: "version_conflict", error: "The live state changed. Try again." }, { status: 409 });
+    } else if (r.kind === "mismatch") {
+      return NextResponse.json({ ok: false, code: "command_id_reused", error: "That command id was already used for a different command." }, { status: 409 });
+    } else if (r.kind === "error") {
+      return NextResponse.json({ ok: false, error: "Something went wrong. Try again." }, { status: 500 });
+    } else if (requireReceipt) {
+      // The function is not installed and this command may not use the ordinary write: refuse, nothing written.
+      return receiptsRefusal();
+    } else {
+      // The function is not installed: the write below still works, and the answer says it is NOT idempotent.
+      receipt = { idempotent: false, commandId, note: "receipts_unavailable" };
+    }
   }
-  if (!updated || updated.length === 0) {
-    return NextResponse.json({ ok: false, error: "The live state changed. Try again." }, { status: 409 });
+  if (!updated) {
+    const { data, error: updateError } = await supabase
+      .from("live_state")
+      .update({ ...patch, version: current.version + 1 })
+      .eq("event_id", auth.eventId)
+      .eq("version", current.version)
+      .select("*");
+    if (updateError) {
+      return NextResponse.json({ ok: false, error: updateError.message }, { status: 500 });
+    }
+    if (!data || data.length === 0) {
+      return NextResponse.json({ ok: false, code: "version_conflict", error: "The live state changed. Try again." }, { status: 409 });
+    }
+    updated = data;
+    if (commandId && !receipt) receipt = { idempotent: false, commandId };
+  }
+
+  // Inventory KF-016/KF-115: record the run this command starts or ends. Best effort BY DESIGN: a show must never fail to
+  // start because a history row could not be written, so a failure here is reported in the answer (recorded:false),
+  // never thrown and never retried into a second run. Without the prepared migration nothing is recorded (enabled:false).
+  let run: { enabled: boolean; recorded: boolean; id?: string; basis?: unknown; created?: boolean } | undefined;
+  if (action === "start" || action === "finish" || action === "resetSession" || action === "reset") {
+    try {
+      const showId = action === "resetSession" ? String(body.sessionId) : current.active_session_id;
+      if (action === "start" && showId) {
+        const sessions = await fetchSessions(supabase, auth.eventId); // contacts are not delivered (default): the run stores plan content only
+        const r = await startLiveRun(supabase, { eventId: auth.eventId, showId, actor: { userId: auth.userId }, sessions });
+        run = !r.enabled ? { enabled: false, recorded: false } : r.ok ? { enabled: true, recorded: true, id: r.value.run.id, basis: r.value.run.basis, created: r.value.created } : { enabled: true, recorded: false };
+      } else if (showId && action !== "reset") {
+        const r = await endLiveRun(supabase, { eventId: auth.eventId, showId, state: action === "finish" ? "ended" : "aborted" });
+        run = !r.enabled ? { enabled: false, recorded: false } : r.ok ? { enabled: true, recorded: r.value.ended } : { enabled: true, recorded: false };
+      } else if (action === "reset") {
+        // An event-wide reset clears every session's position: every running run is aborted, never deleted.
+        for (const sid of Object.keys(current.progress_by_session ?? {})) await endLiveRun(supabase, { eventId: auth.eventId, showId: sid, state: "aborted" });
+      }
+    } catch {
+      run = { enabled: true, recorded: false };
+    }
+  }
+
+  // The cue Cut also leaves the plan, with the reason, as a versioned write; Reinstate brings it back. Best effort AFTER the show
+  // has moved: if it cannot be written the show has still passed the cue, and the answer says so.
+  // The PLAN side of a Cut is its own result (Batch 2 R1 F3), separate from the live movement (accepted) and from the execution
+  // record. It says which cue, whether the plan now holds it as cancelled, whether the reason was stored with it, and why not if not.
+  // A repeat of this command (a receipt replay) never re-runs it: recovery is a separate, deliberate, version-checked cancel.
+  let cut: PlanCutResult | undefined;
+  if (action === "cutCue" && skipped[0]?.programId) {
+    const programId = skipped[0].programId;
+    try {
+      const { data: prog } = await supabase.from("programs").select("id, name, version").eq("id", programId).eq("event_id", auth.eventId).maybeSingle();
+      if (prog) {
+        const version = (prog as { version: number }).version;
+        const cueName = (prog as { name?: string }).name ?? null;
+        const full = { status: "cut", cancelled_at: new Date().toISOString(), cancel_reason: skipped[0].reason };
+        let w = await casUpdateProgram(supabase, { id: (prog as { id: string }).id, eventId: auth.eventId, version, patch: full });
+        let reasonStored = true;
+        if (w.kind === "error" && notEnabled(w.error)) {
+          w = await casUpdateProgram(supabase, { id: (prog as { id: string }).id, eventId: auth.eventId, version, patch: { status: "cut" } });
+          reasonStored = false; // before the planning migration the reason has no column: it stays in the run record only
+        }
+        cut = w.kind === "ok" ? { recorded: true, programId, cueName, reasonStored } : { recorded: false, programId, cueName, why: w.kind === "stale" ? "changed" : "error" };
+      } else cut = { recorded: false, programId, cueName: null, why: "missing" };
+    } catch {
+      cut = { recorded: false, programId, cueName: null, why: "error" };
+    }
+  }
+
+  // The execution record (KF-141/142). After acceptance, bounded, never part of it: a slow or missing log is reported, not waited for.
+  let execution: { enabled: boolean; recorded: boolean | null; pending?: boolean } | undefined;
+  if (detail && action !== "renewControl") {
+    const writing: Promise<{ enabled: boolean; recorded: boolean | null; pending?: boolean }> = (
+      (async () => {
+        const after = updated![0] as unknown as LiveStateRow;
+        const showId = (after.active_session_id ?? current.active_session_id) as string | null;
+        const stateOf = (r: LiveStateRow) => ({ sessionId: r.active_session_id, order: r.progress_by_session?.[r.active_session_id ?? ""]?.currentOrder ?? null, paused: !!r.paused_at });
+        const { data: cueRows } = showId ? await supabase.from("programs").select("id, name, sort_order").eq("event_id", auth.eventId).eq("session_id", showId) : { data: [] };
+        const cues = ((cueRows ?? []) as { id: string; name: string; sort_order: number }[]).map((c) => ({ id: c.id, name: c.name, order: c.sort_order }));
+        const names = Object.fromEntries(cues.map((c) => [c.id, c.name]));
+        const events: RunEventInput[] = [
+          { kind: "command", action, reason: reasonOf(), priorState: stateOf(current), resultState: stateOf(after), detail: { text: detail, version: after.version, ...(receipt ? { idempotent: receipt.idempotent } : {}) } },
+          ...diffActuals(current.item_actuals ?? {}, after.item_actuals ?? {}, names),
+        ];
+        for (const sk of skipped) events.push({ kind: sk.kind, action, programId: sk.programId, cueName: sk.programId ? names[sk.programId] ?? null : null, reason: sk.reason, detail: cut ? { planCancelRecorded: cut.recorded } : undefined });
+        if (forwardJump) {
+          for (const id of passedOver(forwardJump.from, forwardJump.to, cues, current.item_actuals ?? {})) events.push({ kind: "skip", action, programId: id, cueName: names[id] ?? null, reason: forwardJump.reason, detail: { via: "jump" } });
+        }
+        const runRef = run && "id" in run && run.id ? { id: run.id, basis: run.basis as { kind?: string; issueId?: string; versionNumber?: number } | undefined } : null;
+        let runId: string | null = runRef?.id ?? null;
+        let basis = runRef?.basis;
+        if (!runId && showId) {
+          const live = await getRunningRun(supabase, auth.eventId, showId);
+          if (live.enabled && live.ok && live.value) {
+            runId = live.value.id;
+            basis = live.value.basis;
+          }
+        }
+        const ctx: RunEventContext = {
+          eventId: auth.eventId,
+          runId,
+          issueId: basis?.kind === "issue" ? basis.issueId ?? null : null,
+          issueVersion: basis?.kind === "issue" ? basis.versionNumber ?? null : null,
+          actorUserId: auth.userId,
+          actorName: ("actorName" in auth ? auth.actorName : undefined) ?? (auth.userId ? await getUserDisplayName(supabase, auth.userId).catch(() => null) : null),
+          clientId,
+          commandId,
+          correlationId: typeof body.correlationId === "string" && COMMAND_ID.test(body.correlationId) ? body.correlationId.toLowerCase() : commandId,
+        };
+        const w = await appendRunEvents(supabase, ctx, events);
+        return w.enabled ? { enabled: true, recorded: w.recorded } : { enabled: false, recorded: false };
+      })().catch(() => ({ enabled: true, recorded: false }))
+    );
+    // The answer waits for the record only briefly (EXECUTION_WAIT_MS): typically a database insert is far quicker, so the answer
+    // carries the real result; if it is slower, the answer says "pending" and the write is kept alive past the response. The
+    // record is therefore NEVER on the acceptance path beyond that small bound, and a slow log can add at most that much (it is not
+    // zero: a fast log still costs one insert's time before the answer; measured in lib/server/live-budgets.test.ts).
+    execution = await withBudget(writing, EXECUTION_WAIT_MS, { enabled: true, recorded: null, pending: true });
+    try {
+      after(() => writing);
+    } catch {
+      /* not inside a request (tests, adapters): the promise simply finishes on its own */
+    }
   }
 
   // renewControl's success path deliberately leaves `detail` empty — it's
@@ -612,5 +1040,5 @@ export async function runLiveAction(request: Request, trustedActor?: LiveActionA
       });
     }
   }
-  return NextResponse.json({ ok: true, state: updated[0] });
+  return NextResponse.json({ ok: true, state: updated[0], ...(receipt ? { receipt } : {}), ...(run ? { run } : {}), ...(cut ? { cut } : {}), ...(execution ? { execution } : {}) });
 }

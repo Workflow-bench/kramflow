@@ -11,6 +11,13 @@ import type { LiveState } from "./types";
 // the Console shows no ControlsPanel (so no Take Control affordance) either,
 // which left a fresh event with no way to choose its first session from the
 // Console. These helpers make every one of those outcomes explicit.
+//
+// Release-candidate reconciliation (PR #71 into the reviewed source): the
+// published helpers keep their contract and their unchanged tests. Authority
+// is no longer the owner tier: switching needs live.control on BOTH the
+// active and the destination show (lib/domain/live-capabilities.ts), so the
+// picker passes `canSwitch` computed from capabilities; `isOwner` remains as
+// the published input for older callers and tests.
 
 /** True only when the active session has actually been started. A missing
  *  active session (or one with no recorded progress) is not "in progress":
@@ -32,8 +39,9 @@ export type SwitchPreflight =
   /** Another operator holds an active lease. */
   | { kind: "held-by-other" };
 
-export function switchPreflight(input: { isOwner: boolean; iHaveControl: boolean; lockedByOther: boolean }): SwitchPreflight {
-  if (!input.isOwner) return { kind: "read-only" };
+export function switchPreflight(input: ({ isOwner: boolean } | { canSwitch: boolean }) & { iHaveControl: boolean; lockedByOther: boolean }): SwitchPreflight {
+  const allowed = "canSwitch" in input ? input.canSwitch : input.isOwner;
+  if (!allowed) return { kind: "read-only" };
   if (input.iHaveControl) return { kind: "ready" };
   if (input.lockedByOther) return { kind: "held-by-other" };
   return { kind: "needs-control" };
@@ -86,4 +94,14 @@ export function switchFailureMessage(failure: SwitchFailure): string {
     case "uncertain":
       return "No confirmation from the server. The switch may not have happened. Check the session shown here before trying again.";
   }
+}
+
+/** The reviewed source refuses a command in the browser, before anything is sent, while the screen cannot confirm the live
+ *  state (lib/store.tsx sendAction, code "degraded"). That is a definite "nothing was sent", never "uncertain". */
+export type SwitchOutcome = { status: number | null; localRefusal?: string | null; code?: string | null };
+export function switchFailureFor(o: SwitchOutcome): { failure: SwitchFailure | { kind: "not-sent" }; text: string } {
+  if (o.localRefusal) return { failure: { kind: "not-sent" }, text: `Not switched. ${o.localRefusal}` };
+  const failure = classifySwitchFailure(o.status);
+  if (failure.kind === "rejected" && o.code === "state_changed") return { failure, text: "Not switched. The show moved on since this screen last updated. Check the current session, then choose again." };
+  return { failure, text: switchFailureMessage(failure) };
 }

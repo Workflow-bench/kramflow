@@ -1,50 +1,16 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
 import { useDisplayEngine } from "./store";
 import type { TimerColorState, TimerThresholds } from "./types";
+import { useLiveClock } from "@/lib/time-reference/use-live-clock";
 
-// Shared tick source for useDisplayTimer and useDisplayClock, which used
-// to each run their own independent 1s setInterval — always-on display
-// pages call both in the same component (e.g. app/av/av-display-client.tsx),
-// so that was two uncoordinated timers (and two state updates/re-renders
-// per second) where one suffices. Same useSyncExternalStore singleton
-// pattern already used by lib/store.tsx and lib/display-engine/store.tsx —
-// one interval shared across however many components are currently
-// subscribed, torn down when the last one unmounts.
-let tickNow: number | null = null;
-let tickInterval: ReturnType<typeof setInterval> | null = null;
-const tickListeners = new Set<() => void>();
-
-function subscribeTick(callback: () => void) {
-  if (tickInterval === null) {
-    tickNow = Date.now();
-    tickInterval = setInterval(() => {
-      tickNow = Date.now();
-      for (const l of tickListeners) l();
-    }, 1000);
-  }
-  tickListeners.add(callback);
-  return () => {
-    tickListeners.delete(callback);
-    if (tickListeners.size === 0 && tickInterval !== null) {
-      clearInterval(tickInterval);
-      tickInterval = null;
-      tickNow = null;
-    }
-  };
-}
-
-function getTickSnapshot() {
-  return tickNow;
-}
-
-function getTickServerSnapshot() {
-  return null;
-}
-
-function useClockTick(): number | null {
-  return useSyncExternalStore(subscribeTick, getTickSnapshot, getTickServerSnapshot);
+// KF-003: every timer-bearing display and its clock read the one shared
+// server-time reference for this document (lib/time-reference), which also
+// provides the single 1 s tick. It is already corrected for this device's
+// clock error and advances monotonically after a sample, so no separate
+// offset is added here (adding one would apply the correction twice).
+function useReferenceNow(): number | null {
+  return useLiveClock()?.nowMs ?? null;
 }
 
 export interface AutoProgramInput {
@@ -91,24 +57,13 @@ function colorFor(remainingSeconds: number, thresholds: TimerThresholds): TimerC
  * mode it runs the Display Engine's own independent TimerState, set from
  * the Presenter Display's controls.
  *
- * `offsetMs` — from useTimeSync(), same as useDisplayClock's own param
- * below — corrects for this device's own clock being wrong relative to the
- * server. Without it, a kiosk with system-clock drift computes elapsed
- * time from its own skewed `now` against the server-issued `startedAt`,
- * visibly diverging from every correctly-clocked display in the room.
+ * "Now" is the shared server-time reference, so a kiosk whose system clock
+ * is wrong still computes elapsed time against the server-issued startedAt.
  */
-export function useDisplayTimer(autoProgram: AutoProgramInput | null, offsetMs = 0): DisplayTimerResult {
+export function useDisplayTimer(autoProgram: AutoProgramInput | null): DisplayTimerResult {
   const { state } = useDisplayEngine();
   const { timer } = state;
-  // useClockTick() is the shared, offset-free singleton tick (one interval
-  // for every display-timer/clock consumer, not one each — see the file's
-  // own comment above). offsetMs is applied here at the point of use
-  // instead, same as useDisplayClock(offsetMs) below — a kiosk with system-
-  // clock drift would otherwise compute elapsed time from its own skewed
-  // `now` against the server-issued `startedAt`, visibly diverging from
-  // every correctly-clocked display in the room.
-  const rawNow = useClockTick();
-  const now = rawNow === null ? null : rawNow + offsetMs;
+  const now = useReferenceNow();
 
   const useAuto = timer.source === "auto" && autoProgram !== null;
   const totalSeconds = useAuto
@@ -149,9 +104,8 @@ export function useDisplayTimer(autoProgram: AutoProgramInput | null, offsetMs =
 }
 
 /** For Count-up and Session Timer modes, which read elapsed time as the headline number instead of remaining. */
-export function useDisplayClock(offsetMs: number): string {
-  const now = useClockTick();
+export function useDisplayClock(): string {
+  const now = useReferenceNow();
   if (now === null) return "--:--:--";
-  const d = new Date(now + offsetMs);
-  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }

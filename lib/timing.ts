@@ -1,5 +1,6 @@
 import { parseTimeLabel } from "@/lib/schedule";
 import { driftMinutes, type LiveState, type Program, type Session } from "@/lib/types";
+import { dayKeyIn, driftAgainstPlan, formatWallClock, wallToInstant } from "@/lib/time-boundaries";
 
 // ============================================================================
 // THE TIMING MODEL — whole-rundown drift/pace projection + post-event report.
@@ -212,7 +213,7 @@ export interface RundownProjection {
  *  post-event report both call this, never their own arithmetic. `now`
  *  is injected (not Date.now() internally) so this stays a pure,
  *  synchronously-testable function — see lib/timing.test.ts. */
-export function computeRundownProjection(session: Session, state: LiveState, now: Date): RundownProjection {
+export function computeRundownProjection(session: Session, state: LiveState, now: Date, tz?: string): RundownProjection {
   const progress = state.progressBySession[session.id];
   const currentOrder = progress?.currentOrder ?? null;
   const maxOrder = session.items.length;
@@ -230,7 +231,7 @@ export function computeRundownProjection(session: Session, state: LiveState, now
   if (currentOrder === null) {
     // Equation 4 — before Start, no live item, so no drift to extrapolate.
     // Report the plain planned finish instead.
-    const plannedFinish = plannedFinishClock(session, now);
+    const plannedFinish = plannedFinishClock(session, now, tz);
     return {
       finish: plannedFinish
         ? { kind: "planned", at: plannedFinish }
@@ -250,7 +251,7 @@ export function computeRundownProjection(session: Session, state: LiveState, now
   }, 0);
   const isReplayingEarlierItem = currentOrder < highestActualOrder;
 
-  const currentDriftMinutes = liveItem ? driftMinutes(liveItem, state) : null;
+  const currentDriftMinutes = liveItem ? driftMinutes(liveItem, state, tz) : null;
 
   // Equation 2 — excludes anything already passed over (order <=
   // currentOrder, whether skipped or actually run) and anything already
@@ -291,28 +292,33 @@ export function computeRundownProjection(session: Session, state: LiveState, now
  *  else PLANNED_START(item 1) + total planned duration. Returns an ISO
  *  string anchored to `now`'s calendar day (scheduledStart/End are
  *  time-of-day labels with no date of their own — see lib/schedule.ts). */
-function plannedFinishClock(session: Session, now: Date): string | null {
+function plannedFinishClock(session: Session, now: Date, tz?: string): string | null {
   if (session.items.length === 0) return null;
   const last = session.items[session.items.length - 1];
   const lastEndMinutes = parseTimeLabel(last.scheduledEnd);
-  if (lastEndMinutes !== null) return minutesOfDayToIso(lastEndMinutes, now);
+  if (lastEndMinutes !== null) {
+    // A finish label earlier in the day than the session's first start is the NEXT calendar day (a show that crosses midnight).
+    const firstStart = parseTimeLabel(session.items[0].scheduledStart);
+    return minutesOfDayToIso(firstStart !== null && lastEndMinutes < firstStart ? lastEndMinutes + 1440 : lastEndMinutes, now, tz);
+  }
 
   const first = session.items[0];
   const firstStartMinutes = parseTimeLabel(first.scheduledStart);
   if (firstStartMinutes === null) return null;
   const totalPlanned = session.items.reduce((sum, i) => sum + i.durationMinutes, 0);
-  return minutesOfDayToIso(firstStartMinutes + totalPlanned, now);
+  return minutesOfDayToIso(firstStartMinutes + totalPlanned, now, tz);
 }
 
-function minutesOfDayToIso(totalMinutes: number, now: Date): string {
-  const d = new Date(now);
-  d.setHours(0, 0, 0, 0);
-  d.setMinutes(((totalMinutes % 1440) + 1440) % 1440);
-  return d.toISOString();
+// A planned wall-clock minute on `now`'s calendar day IN THE EVENT'S ZONE (KF-102). Minutes past 1440 roll into the next day
+// (a show that runs past midnight); a time that does not exist that day (clocks jumping forward) lands just after the jump.
+function minutesOfDayToIso(totalMinutes: number, now: Date, tz?: string): string {
+  return wallToInstant(dayKeyIn(now, tz), totalMinutes, tz).instant.toISOString();
 }
 
-export function formatClockTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+export function formatClockTime(iso: string, opts?: { tz?: string; format?: "12h" | "24h" }): string {
+  // With no options this is the old runtime-locale label; with the event's zone and format (KF-018/102) it is the event's.
+  if (!opts || (!opts.tz && !opts.format)) return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return formatWallClock(iso, opts);
 }
 
 export function formatMinutes(total: number): string {
@@ -380,7 +386,7 @@ export interface SessionTimingReport {
   items: ItemVariance[];
 }
 
-export function computeSessionTimingReport(session: Session, state: LiveState): SessionTimingReport {
+export function computeSessionTimingReport(session: Session, state: LiveState, tz?: string): SessionTimingReport {
   const currentOrder = state.progressBySession[session.id]?.currentOrder ?? null;
   const isFinished = currentOrder !== null && currentOrder > session.items.length;
 
@@ -425,17 +431,13 @@ export function computeSessionTimingReport(session: Session, state: LiveState): 
     actualStartMs !== null && actualFinishMs !== null ? Math.round((actualFinishMs - actualStartMs) / 60_000) : null;
 
   const firstItem = session.items[0];
-  const startVarianceMinutes = firstItem ? driftMinutes(firstItem, state) : null;
+  const startVarianceMinutes = firstItem ? driftMinutes(firstItem, state, tz) : null;
 
   const lastItem = session.items[session.items.length - 1];
   const plannedFinishMinutes = lastItem ? parseTimeLabel(lastItem.scheduledEnd) : null;
   let finishVarianceMinutes: number | null = null;
   if (plannedFinishMinutes !== null && actualFinishMs !== null) {
-    const actualFinishDate = new Date(actualFinishMs);
-    let diff = actualFinishDate.getHours() * 60 + actualFinishDate.getMinutes() - plannedFinishMinutes;
-    if (diff > 720) diff -= 1440;
-    if (diff < -720) diff += 1440;
-    finishVarianceMinutes = diff;
+    finishVarianceMinutes = driftAgainstPlan(actualFinishMs, plannedFinishMinutes, tz);
   }
 
   return {

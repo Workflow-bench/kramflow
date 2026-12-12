@@ -38,7 +38,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   // concurrent delete) isn't itself a Supabase error — without checking
   // this, the caller can't tell "saved" from "silently did nothing."
   if (!data || data.length === 0) {
-    return NextResponse.json({ ok: false, error: "Partition not found" }, { status: 404 });
+    return NextResponse.json({ ok: false, error: "Section not found" }, { status: 404 });
   }
   return NextResponse.json({ ok: true });
 }

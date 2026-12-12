@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { listLocks } from "@/lib/server/row-locks";
+import { blockedBy } from "@/lib/domain/row-locks";
 import { requireEventAccess } from "@/lib/server/require-event-access";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { logActivityAs } from "@/lib/server/activity-log";
@@ -28,14 +30,14 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
   }
 
-  const { eventId, ids, field, value, partitionId } = (body ?? {}) as Record<string, unknown>;
+  const { eventId, ids, field, value, partitionId, skipLocked } = (body ?? {}) as Record<string, unknown>;
   const auth = await requireEventAccess(typeof eventId === "string" ? eventId : null, "editor");
   if (auth instanceof NextResponse) return auth;
 
   if (!Array.isArray(ids) || ids.length === 0 || !ids.every((id) => typeof id === "string")) {
     return NextResponse.json({ ok: false, error: "ids must be a non-empty array of strings" }, { status: 400 });
   }
-  const uniqueIds = [...new Set(ids)];
+  let uniqueIds = [...new Set(ids)];
 
   const supabase = supabaseAdmin();
 
@@ -55,6 +57,22 @@ export async function PATCH(request: Request) {
   }
   if (!owned || owned.length !== uniqueIds.length) {
     return NextResponse.json({ ok: false, error: "One or more items don't belong to this event" }, { status: 403 });
+  }
+
+  // KF-058/059/066: rows another editor has locked are named, never silently written. By default the whole request is refused (423). With
+  // skipLocked:true the unlocked rows are applied (still all-or-none among themselves) and the locked ones are reported as SKIPPED so they can be retried alone.
+  let skipped: { programId: string; ownerName: string; reason: string; expiresAt: string }[] = [];
+  const lockList = await listLocks(supabase, auth.eventId);
+  if (lockList.enabled) {
+    if (!lockList.ok) return NextResponse.json({ ok: false, code: "lock_check_failed", error: "Couldn't check for locked cues, so nothing was changed. Try again." }, { status: 503 });
+    const held = blockedBy(lockList.locks, uniqueIds, auth.userId, Date.now());
+    if (held.length > 0) {
+      skipped = held.map((l) => ({ programId: l.programId, ownerName: l.ownerName, reason: l.reason, expiresAt: l.expiresAt }));
+      if (skipLocked !== true) return NextResponse.json({ ok: false, code: "locked", error: `${held.length} cue${held.length === 1 ? " is" : "s are"} locked by another editor. Nothing was changed.`, locks: skipped }, { status: 423 });
+      const heldIds = new Set(held.map((l) => l.programId));
+      uniqueIds = uniqueIds.filter((id) => !heldIds.has(id));
+      if (uniqueIds.length === 0) return NextResponse.json({ ok: true, applied: 0, skipped });
+    }
   }
 
   if (typeof field === "string") {
@@ -80,7 +98,7 @@ export async function PATCH(request: Request) {
       "programBulkUpdate",
       `Set ${field} to "${value ?? "(none)"}" on ${uniqueIds.length} item${uniqueIds.length === 1 ? "" : "s"}`
     );
-    return NextResponse.json({ ok: true, programs: data });
+    return NextResponse.json({ ok: true, programs: data, applied: uniqueIds.length, ...(skipped.length ? { skipped } : {}) });
   }
 
   if (partitionId !== undefined) {
@@ -99,7 +117,7 @@ export async function PATCH(request: Request) {
         return NextResponse.json({ ok: false, error: "Something went wrong. Try again." }, { status: 500 });
       }
       if (!ownedPartition) {
-        return NextResponse.json({ ok: false, error: "Partition not found" }, { status: 404 });
+        return NextResponse.json({ ok: false, error: "Section not found" }, { status: 404 });
       }
     }
     const { error } = await supabase.rpc("bulk_move_programs_to_partition", {
@@ -118,7 +136,7 @@ export async function PATCH(request: Request) {
       "programBulkMove",
       `Moved ${uniqueIds.length} item${uniqueIds.length === 1 ? "" : "s"} to a different section`
     );
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, applied: uniqueIds.length, ...(skipped.length ? { skipped } : {}) });
   }
 
   return NextResponse.json({ ok: false, error: "Provide either { field, value } or { partitionId }" }, { status: 400 });

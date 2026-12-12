@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getUserDisplayName } from "@/lib/server/user-display-name";
+import { redact } from "@/lib/server/redact";
 
 // Shared append for activity_log — previously duplicated only inside
 // app/api/live/route.ts. Every event-scoped mutation route now uses this
@@ -19,7 +20,7 @@ export async function logActivity(
 ): Promise<void> {
   const { error } = await supabase
     .from("activity_log")
-    .insert({ event_id: eventId, action, detail, actor_user_id: actor.userId, actor_name: actor.name });
+    .insert({ event_id: eventId, action, detail: redact(detail), actor_user_id: actor.userId, actor_name: actor.name });
   // `action` originates from request-driven call sites (route handlers
   // pass through values derived from the request) — interpolating it into
   // the template string itself, as this used to, meant Node's

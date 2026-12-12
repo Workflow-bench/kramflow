@@ -1,7 +1,9 @@
 "use client";
 
 import { createContext, useCallback, useContext, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
+import { toastPlacement, visibleToasts } from "@/lib/toast-placement";
 import { CheckCircle2, XCircle, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -36,6 +38,7 @@ const AUTO_DISMISS_WITH_ACTION_MS = 6000;
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
   const nextId = useRef(0);
+  const placement = toastPlacement(usePathname());
 
   const push = useCallback((tone: ToastTone, message: string, action?: ToastAction) => {
     const id = nextId.current++;
@@ -73,10 +76,11 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         role="status"
         aria-live="polite"
         aria-atomic="true"
-        className="fixed bottom-6 right-6 z-[60] flex flex-col gap-2 pointer-events-none"
+        data-toast-region={placement}
+        className={cn("fixed z-[60] flex flex-col gap-2 pointer-events-none", placement === "top-right" ? "top-16 right-4 max-w-[min(24rem,calc(100vw-2rem))]" : "bottom-6 right-6")}
       >
         <AnimatePresence>
-          {items.map((item) => (
+          {visibleToasts(items, placement).map((item) => (
             <motion.div
               key={item.id}
               initial={{ opacity: 0, y: 12, scale: 0.96 }}
@@ -96,7 +100,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               {item.tone === "success" && <CheckCircle2 className="h-4 w-4 text-status-green shrink-0" strokeWidth={2} />}
               {item.tone === "error" && <XCircle className="h-4 w-4 text-status-red shrink-0" strokeWidth={2} />}
               {item.tone === "info" && <Info className="h-4 w-4 text-status-blue shrink-0" strokeWidth={2} />}
-              <span className="text-primary">{item.message}</span>
+              <span className={cn("text-primary [overflow-wrap:anywhere]", placement === "top-right" && "line-clamp-2")}>{item.message}</span>
               {item.action && (
                 // Button-weight, not a text link — this is the deliberate
                 // choice for single-item delete's Undo (docs/DESIGN.md's

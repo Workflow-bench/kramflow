@@ -9,11 +9,11 @@ import type { EventRole } from "@/lib/event-context";
 import { useDisplayTimer, useDisplayClock, formatClock } from "@/lib/display-engine/use-display-timer";
 import { useDisplayCommands } from "@/lib/display-engine/use-display-commands";
 import { deriveProgress, deriveAutoTimerInput, deriveStageStatus } from "@/lib/display-engine/live-progress";
-import { useTimeSync } from "@/lib/display-engine/use-time-sync";
 import { useFullscreen } from "@/lib/display-engine/use-fullscreen";
 import { useKeyboardShortcuts } from "@/lib/display-engine/use-keyboard-shortcuts";
 import { TIMER_COLORS } from "@/lib/display-engine/colors";
 import { DisplayShell } from "@/components/display-engine/display-shell";
+import { OutputReadinessStrip } from "@/components/display-engine/output-readiness-strip";
 import { HoldScreen } from "@/components/display-engine/hold-screen";
 import { BroadcastOverlay } from "@/components/display-engine/broadcast-overlay";
 import { TestMessageOverlay } from "@/components/display-engine/test-message-overlay";
@@ -69,7 +69,7 @@ export default function PresenterDisplayClient({
 }
 
 function PresenterDisplayInner({ token, eventId }: { token?: string; eventId?: string }) {
-  const { sessions, liveState: appState, connectionStatus, lastUpdatedAt, eventName, loading, accessError } = useDisplayView({
+  const { sessions, liveState: appState, connectionStatus, lastUpdatedAt, output, readiness, eventName, loading, accessError } = useDisplayView({
     token,
     eventId,
     displayType: "presenter",
@@ -77,7 +77,6 @@ function PresenterDisplayInner({ token, eventId }: { token?: string; eventId?: s
   const session = getSessionById(sessions, appState.activeSessionId);
   const { state: engine } = useDisplayEngine();
 
-  const { offsetMs } = useTimeSync();
   const fullscreen = useFullscreen();
 
   // requestFullscreen() requires a real gesture on this device — a
@@ -104,8 +103,8 @@ function PresenterDisplayInner({ token, eventId }: { token?: string; eventId?: s
 
   const autoInput = deriveAutoTimerInput(live, progress, appState.pausedAt);
 
-  const timer = useDisplayTimer(engine.timer.source === "auto" ? autoInput : null, offsetMs);
-  const clockLabel = useDisplayClock(offsetMs);
+  const timer = useDisplayTimer(engine.timer.source === "auto" ? autoInput : null);
+  const clockLabel = useDisplayClock();
 
   useKeyboardShortcuts({
     f: () => fullscreen.toggle(),
@@ -135,14 +134,14 @@ function PresenterDisplayInner({ token, eventId }: { token?: string; eventId?: s
 
   if (loading) {
     return (
-      <DisplayShell connectionStatus={connectionStatus} lastUpdatedAt={lastUpdatedAt}>
+      <DisplayShell connectionStatus={connectionStatus} lastUpdatedAt={lastUpdatedAt} output={output}>
         <LoadingState title="Loading…" />
       </DisplayShell>
     );
   }
 
   return (
-    <DisplayShell connectionStatus={connectionStatus} lastUpdatedAt={lastUpdatedAt}>
+    <DisplayShell connectionStatus={connectionStatus} lastUpdatedAt={lastUpdatedAt} output={output}>
       <HoldScreen hold={engine.hold} />
       {display && <BroadcastOverlay displayId={display.id} displayType="presenter" size="large" />}
       <TestMessageOverlay message={testMessage} />
@@ -228,9 +227,13 @@ function PresenterDisplayInner({ token, eventId }: { token?: string; eventId?: s
                       {mode === "countdown" || mode === "program" ? timer.label : formatClock(timer.elapsedSeconds)}
                     </p>
                     <p className="text-subtitle uppercase tracking-wide text-muted-2 mt-4">
+                      {/* Review 17: paused state belongs beside the number
+                          the presenter is actually reading, not only in a
+                          corner pill 10ft away. */}
+                      {appState.pausedAt && <span className="text-status-orange">Paused · </span>}
                       {mode === "countdown" || mode === "program"
                         ? timer.isOverrun
-                          ? "over"
+                          ? "over time · wrap up"
                           : "remaining"
                         : mode === "session"
                           ? "session elapsed"
@@ -264,6 +267,8 @@ function PresenterDisplayInner({ token, eventId }: { token?: string; eventId?: s
               </>
             )}
           </div>
+
+          {(mode === "program" || mode === "session") && session && <div className="pt-4"><OutputReadinessStrip readiness={readiness} connectionStatus={connectionStatus} lastUpdatedAt={lastUpdatedAt} /></div>}
 
           {/* Footer — running order + session name, information-dense modes only */}
           {(mode === "program" || mode === "session") && session && (

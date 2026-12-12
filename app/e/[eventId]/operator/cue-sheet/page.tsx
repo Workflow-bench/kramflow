@@ -1,8 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
-import { GripVertical, Plus, Upload, Download, Printer, Pencil, Trash2, CalendarPlus, Clock, RotateCcw, ClipboardList } from "lucide-react";
+import { readAuditoriums, isBoundary as isRoomsBoundary } from "@/lib/auditoriums/read";
+import { sectionRollup } from "@/lib/plan/section-rollup";
+import { archivedCount, pickableSessions, sessionStateSuffix } from "@/lib/session-visibility";
+import { CueCancelDialog } from "@/components/cue-sheet/cue-cancel-dialog";
+import { MutationNotices, MutationScope, useCreateMutations } from "@/components/cue-sheet/mutation-context";
+import { checkCopies, checkCueStatus, checkSessionFlags, countCopies } from "@/lib/plan/mutation-checks";
+import type { RunResult } from "@/lib/plan/mutation-tracker";
+import { ExportDialog } from "@/components/cue-sheet/export-dialog";
+import { SessionLifecycleDialog, type LifecycleAction } from "@/components/cue-sheet/session-lifecycle-dialog";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { deriveSessionLifecycle, LIFECYCLE_LABEL } from "@/lib/session-lifecycle";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Lock, LockOpen, ArrowDown, ArrowDownUp, ArrowUp, ChevronDown, ChevronRight, GripVertical, Plus, Upload, Download, Printer, Pencil, Trash2, CalendarPlus, Clock, RotateCcw, ClipboardList, FolderPlus, Archive, ArchiveRestore, Ban, Copy, Undo2, Columns3, Keyboard, EyeOff, Search, Megaphone, MessageSquare } from "lucide-react";
 import {
   DndContext,
   closestCenter,
@@ -22,7 +32,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useSessions, refetchSessions } from "@/lib/use-sessions";
-import { useEventId, useCanEdit, useIsOwner } from "@/lib/event-context";
+import { useEventClock, useEventId, useCanEdit, useIsOwner } from "@/lib/event-context";
 import { useConnectionStatus, useEventStore } from "@/lib/store";
 import { useControlLock } from "@/lib/use-control-lock";
 import { Button } from "@/components/ui/button";
@@ -30,7 +40,6 @@ import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
-import { ColorTagPicker } from "@/components/ui/color-tag-picker";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Sheet } from "@/components/ui/sheet";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -43,13 +52,16 @@ import {
   ActionBarCount,
   ActionBarSeparator,
 } from "@/components/ui/action-bar";
-import { ProgramForm } from "@/components/forms/program-form";
+import { ProgramForm, type EditorProtection } from "@/components/forms/program-form";
+import { EditorHistoryOwner } from "@/lib/editor-history-owner";
 import { SessionForm } from "@/components/forms/session-form";
 import { AiImportPanel } from "@/components/forms/ai-import-panel";
 import { UploadPanel } from "@/components/cue-sheet/upload-panel";
+import { CsvImportPanel } from "@/components/cue-sheet/csv-import-panel";
 import { ImportCompleteStep } from "@/components/cue-sheet/import-complete";
 import { planOpenConsole } from "@/lib/cue-sheet-open";
 import { useAiEnabled } from "@/lib/use-ai-enabled";
+import { AiAvailabilityNote } from "@/components/operator/ai-availability-note";
 import { EventShellHeader } from "@/components/operator/event-shell-header";
 import { ConfirmDialog, useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
@@ -59,6 +71,44 @@ import { importedSessionChoices, type ImportDone, type ImportedSessionChoice } f
 import type { Partition, Session } from "@/lib/types";
 import { colorTagLabel, colorTagTone } from "@/lib/color-tags";
 import { cn } from "@/lib/utils";
+import { viewedSessionChanged } from "./viewed-session-reset";
+import {
+  ScheduleChecksPanel,
+  ScheduleChecksSummary,
+  useScheduleChecksDisclosure,
+  type ShowCueOutcome,
+} from "@/components/cue-sheet/schedule-checks";
+import { deriveScheduleChecksView, interpretProgramsResponse } from "@/lib/schedule-checks-view";
+import { useRowLocks } from "@/lib/use-row-locks";
+import { usePlanView } from "@/lib/use-plan-view";
+import { DENSITY_ROW, defaultPrefs, gridTemplate, pinnedOffsets, shownColumns, type Shown } from "@/lib/plan-view";
+import { TemplatesDialog } from "@/components/cue-sheet/templates-dialog";
+import { TimingDialog } from "@/components/cue-sheet/timing-dialog";
+import { computeRundownProjection, formatClockTime } from "@/lib/timing";
+import { NotifyDialog } from "@/components/cue-sheet/notify-dialog";
+import { CopyDialog, type CopyRequest } from "@/components/cue-sheet/copy-dialog";
+import { EventSearchDialog } from "@/components/cue-sheet/event-search-dialog";
+import { DeletedCuesDialog } from "@/components/cue-sheet/deleted-cues-dialog";
+import { ViewOptionsDialog } from "@/components/cue-sheet/view-options-dialog";
+import { lockSentence, type LockView } from "@/lib/domain/row-locks";
+import { LockDialog } from "@/components/cue-sheet/lock-dialog";
+import { applyToggle, retainSelection } from "@/lib/selection";
+import { shortcutAllowed } from "@/lib/shortcut-guard";
+import { applyFilters, applyHidden, FILTER_DEFS, FILTER_ORDER, filterSummary, hiddenKey, HIDE_SENTENCE, toggleFilter, type FilterKey } from "@/lib/cue-filters";
+import { describeInsertion, describeMoved, insertionAfterMove } from "@/lib/reorder-preview";
+import { followLabel, initialFollow, stepFollow, type FollowEvent } from "@/lib/follow";
+import { isNavKey, nextRowId, PLAN_SHORTCUTS } from "@/lib/row-nav";
+import { liveCueAmong, liveDeleteWarning, liveMoveEffect, liveMoveWarning, pinnedLiveRow, type LiveMoveEffect } from "@/lib/live-structure";
+import { filterCues, searchCues, removeTerm, summarizeSearch, SEARCH_SCOPE_TEXT } from "@/lib/cue-search";
+import { collapseAll, expandAll, hiddenSummary, parseStored, sectionKey, sectionView, serialize, storageKey, toggled, without, NO_SECTION_KEY } from "@/lib/section-collapse";
+import { SearchScope, MatchSnippets } from "@/components/cue-sheet/search-scope";
+import { BulkEditPanel, BulkRecoveryBanner, type BulkApply } from "@/components/cue-sheet/bulk-edit-panel";
+import { BulkApplyController, type ReloadOutcome } from "@/lib/bulk-apply";
+import { SectionForm, type SectionFormValues } from "@/components/cue-sheet/section-form";
+import { TakeoverDialog } from "@/components/operator/takeover-dialog";
+import { SectionCreateController, type CreatedSection } from "@/lib/section-create";
+import { mergeSections, placeEmptySections } from "@/lib/sections";
+import { registerWorkRisk, type WorkRisk } from "@/lib/nav/work-risk";
 
 // Above this count, a bulk delete gets a confirm dialog in addition to the
 // Undo toast every delete already gets — the toast alone is the right-sized
@@ -73,6 +123,7 @@ interface ProgramRow extends ParsedProgram {
   version: number;
   time_is_computed: boolean;
   auditorium_id: string | null;
+  published_number?: string | null;
 }
 
 interface PartitionGroup {
@@ -122,17 +173,48 @@ function dndAnnouncements(rows: ProgramRow[]) {
     },
     onDragOver({ active, over }: { active: { id: string | number }; over: { id: string | number } | null }) {
       if (!over || over.id === active.id) return `${nameOf(active.id)} is back at its original position.`;
-      return `${nameOf(active.id)} is over position ${positionOf(over.id)} of ${rows.length}.`;
+      const ins = insertionAfterMove(rows.map((r) => r.name), positionOf(active.id) - 1, positionOf(over.id) - 1);
+      return ins ? describeInsertion(nameOf(active.id), ins) : `${nameOf(active.id)} is over position ${positionOf(over.id)} of ${rows.length}.`;
     },
     onDragEnd({ active, over }: { active: { id: string | number }; over: { id: string | number } | null }) {
       if (!over || over.id === active.id) return `${nameOf(active.id)} was not moved.`;
-      return `${nameOf(active.id)} was moved to position ${positionOf(over.id)} of ${rows.length}.`;
+      const ins = insertionAfterMove(rows.map((r) => r.name), positionOf(active.id) - 1, positionOf(over.id) - 1);
+      return ins ? `${describeMoved(nameOf(active.id), ins)} Saving.` : `${nameOf(active.id)} was moved to position ${positionOf(over.id)} of ${rows.length}.`;
     },
     onDragCancel({ active }: { active: { id: string | number } }) {
       return `Reordering ${nameOf(active.id)} was cancelled.`;
     },
   };
 }
+
+// KF-015 / KF-021: row actions that need the page (the event, a refresh, a dialog) without threading three more props
+// through every row component. Absent outside the page, in which case the row simply shows no such items.
+interface RowActions {
+  duplicate: (row: ProgramRow) => void;
+  copyTo: (row: ProgramRow) => void;
+  notify: (row: ProgramRow) => void;
+  comments: (row: ProgramRow) => void;
+  cancel: (row: ProgramRow) => void;
+  reinstate: (row: ProgramRow) => void;
+}
+const RowActionsContext = createContext<RowActions | null>(null);
+
+// KF-066: bounded row locks, shown on the row and offered in its menu. Absent when the database has no lock table (no control is offered).
+interface RowLocksUi {
+  locks: ReadonlyMap<string, LockView>;
+  canLock: boolean;
+  lock: (row: ProgramRow) => void;
+  unlock: (row: ProgramRow) => void;
+}
+const RowLocksContext = createContext<RowLocksUi | null>(null);
+/** The Plan grid's personal columns (KF-054/039/071/072/077): what each row draws after Item, and how dense it is. */
+interface PlanColsUi { shown: Shown[]; density: "comfortable" | "compact"; rooms: ReadonlyMap<string, string>; pins: Map<string, number>; hide?: (id: string) => void }
+const PlanColsContext = createContext<PlanColsUi | null>(null);
+const DEFAULT_COLS_UI: PlanColsUi = { shown: shownColumns(defaultPrefs(), []).shown, density: "comfortable", rooms: new Map(), pins: new Map() };
+
+// Dialog identity: a new token per open, never reused (module-level on purpose: it is not render state).
+let dialogCounter = 0;
+const nextDialogToken = () => ++dialogCounter;
 
 function formatDurationMinutes(totalMinutes: number): string {
   const hours = Math.floor(totalMinutes / 60);
@@ -233,13 +315,61 @@ export default function CueSheetPage() {
   const router = useRouter();
   const sessions = useSessions();
   const toast = useToast();
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const searchParams = useSearchParams();
+  const pathname = usePathname();
+  // F06 (2026-10 review): the session being *viewed* in Plan is its own
+  // state, separate from the live session. It lives in the URL (?session=)
+  // so reload and Back/Forward across pages keep it (picking a session
+  // replaces the entry rather than adding history), and in per-tab storage
+  // so a Plan link without the param (the nav tab) returns to it.
+  // Viewing never changes the live session and grants nothing: the URL is
+  // navigation only, every edit still goes through the same API checks.
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(() => searchParams.get("session"));
+  const [viewNotice, setViewNotice] = useState<string | null>(null);
   // Set after a successful import. Lists every session the import wrote, under
   // the id it was stored under, so the operator picks which one to open.
   const [importResult, setImportResult] = useState<ImportedSessionChoice[] | null>(null);
-  const activeSessionId = selectedSessionId ?? sessions[0]?.id ?? "";
+  const liveSessionInList = sessions.some((s) => s.id === state.activeSessionId) ? state.activeSessionId : null;
+  const selectedIsValid = selectedSessionId !== null && sessions.some((s) => s.id === selectedSessionId);
+  const activeSessionId =
+    (selectedIsValid || sessions.length === 0 ? selectedSessionId : null) ?? liveSessionInList ?? sessions[0]?.id ?? "";
+  const viewStorageKey = `kf:viewSession:${eventId}`;
 
   const [rows, setRows] = useState<ProgramRow[] | null>(null);
+  const rowsRef = useRef<ProgramRow[] | null>(null);
+  // F01/F07: the sticky command row may wrap (narrow screens, enlarged text), so the sticky section headers below read its real
+  // height from --plan-bar-h instead of assuming a fixed h-14. Set on the bar's parent, which also contains those headers.
+  const commandBarRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const bar = commandBarRef.current;
+    const host = bar?.parentElement;
+    if (!bar || !host || typeof ResizeObserver === "undefined") return;
+    // When the wrapped bar would cover more than 30% of the window (narrow screen + large text), it stops sticking, so it
+    // never hides most of the list; the section headers then stick to the top edge.
+    const apply = () => {
+      const h = Math.ceil(bar.getBoundingClientRect().height);
+      const tall = h > window.innerHeight * 0.3;
+      bar.toggleAttribute("data-tall", tall);
+      host.style.setProperty("--plan-bar-h", tall ? "0px" : `${h}px`);
+    };
+    const ro = new ResizeObserver(apply);
+    ro.observe(bar);
+    window.addEventListener("resize", apply);
+    return () => { ro.disconnect(); window.removeEventListener("resize", apply); host.style.removeProperty("--plan-bar-h"); };
+  }, []);
+  useEffect(() => {
+    rowsRef.current = rows;
+  }, [rows]);
+  // KF-004: which session `rows` belongs to, and which session's last fetch
+  // failed. `rows` alone can't say (it keeps the previous session's list
+  // while the next one loads), and schedule checks must never analyze or
+  // clear one session's rows as if they were another's.
+  const [rowsSessionId, setRowsSessionId] = useState<string | null>(null);
+  const [rowsErrorFor, setRowsErrorFor] = useState<string | null>(null);
+  const rowsSessionIdRef = useRef<string | null>(null);
+  // Cue to reveal once a cleared search has re-rendered the full list.
+  const pendingReveal = useRef<string | null>(null);
+  const scheduleDisclosure = useScheduleChecksDisclosure();
   const [loadingRows, setLoadingRows] = useState(false);
   const [auditoriums, setAuditoriums] = useState<{ id: string; name: string }[]>([]);
   const [search, setSearch] = useState("");
@@ -248,15 +378,109 @@ export default function CueSheetPage() {
   // clicked without shift held, so a subsequent shift-click knows which
   // range to select between "there" and "here."
   const lastSelectedId = useRef<string | null>(null);
+  // KF-078: collapsed section ids for the viewed session. Display only; this
+  // browser and this session only (see lib/section-collapse.ts).
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  // Always the latest value, so two quick toggles in one tick both apply.
+  const collapsedRef = useRef<ReadonlySet<string>>(collapsed);
   const [bulkEditOpen, setBulkEditOpen] = useState(false);
-  const [bulkApplying, setBulkApplying] = useState(false);
+  // KF-058: one controller owns the lifecycle of a bulk request, including a lost answer.
+  const [rowsLoadedAt, setRowsLoadedAt] = useState<number | null>(null);
+  const [bulk] = useState(
+    () =>
+      new BulkApplyController({
+        patch: async (body, signal) => {
+          const res = await fetch("/api/programs/bulk", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+          const json = await res.json().catch(() => null);
+          return { status: res.status, ok: res.ok, bodyOk: !!json && json.ok !== false, serverMessage: res.status === 423 && typeof json?.error === "string" ? json.error : undefined, skipped: Array.isArray(json?.skipped) ? json.skipped : undefined };
+        },
+        reload: async () => "failed",
+        now: () => Date.now(),
+        setTimeout: (fn, ms) => setTimeout(fn, ms),
+        clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+        onApplied: () => {},
+        onAbandoned: () => {},
+      })
+  );
+  const bulkState = useSyncExternalStore(bulk.subscribe, bulk.getState, bulk.getState);
+  // KF-019: manual sections. One controller owns an Add-section attempt, including a lost answer.
+  const [sectionCtl] = useState(
+    () =>
+      new SectionCreateController({
+        eventId,
+        fetch: (input, init) => fetch(input, init),
+        setTimeout: (fn, ms) => setTimeout(fn, ms),
+        clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+        newId: () => crypto.randomUUID(),
+      })
+  );
+  const sectionState = useSyncExternalStore(sectionCtl.subscribe, sectionCtl.getState, sectionCtl.getState);
+  // Taking a lease someone still holds needs a stated reason (recorded with the takeover).
+  const [takeoverOpen, setTakeoverOpen] = useState(false);
+  const [takeoverBusy, setTakeoverBusy] = useState(false);
+  const [sectionOpen, setSectionOpen] = useState(false);
+  const [sectionValues, setSectionValues] = useState<SectionFormValues>({ label: "", startTime: "", allowDuplicateName: false });
+  // The session the form was opened for (the VIEWED session, which is not always the live one).
+  const [sectionTarget, setSectionTarget] = useState<string>("");
+  const [sectionDiscardOpen, setSectionDiscardOpen] = useState(false);
+  // Confirmed sections the shared store has not delivered yet: shown at once, dropped when the store has them.
+  const [confirmedSections, setConfirmedSections] = useState<CreatedSection[]>([]);
+  const [pendingSectionFocus, setPendingSectionFocus] = useState<string | null>(null);
+  // Section the Add cue form should start in (null = none chosen).
+  const [createPartitionId, setCreatePartitionId] = useState<string | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
   const [panel, setPanel] = useState<
     "none" | "upload" | "create" | "create-session" | { edit: ProgramRow } | { editSession: Session }
   >("none");
   const aiEnabled = useAiEnabled();
-  const [importMode, setImportMode] = useState<"excel" | "ai">("excel");
+  const [importMode, setImportMode] = useState<"excel" | "csv" | "ai">("excel");
+  // Which import method has an attempt sending or unresolved (null = none): no other method may run over it.
+  const [busyImport, setBusyImport] = useState<"excel" | "csv" | "ai" | null>(null);
+  const busyExcel = useCallback((b: boolean) => setBusyImport((cur) => (b ? "excel" : cur === "excel" ? null : cur)), []);
+  const busyCsv = useCallback((b: boolean) => setBusyImport((cur) => (b ? "csv" : cur === "csv" ? null : cur)), []);
+  const busyAi = useCallback((b: boolean) => setBusyImport((cur) => (b ? "ai" : cur === "ai" ? null : cur)), []);
   const deleteConfirm = useConfirmDialog<ProgramRow[]>();
+  const [viewOptionsOpen, setViewOptionsOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [deletedOpen, setDeletedOpen] = useState(false);
+  const [eventSearchOpen, setEventSearchOpen] = useState(false);
+  const [copyReq, setCopyReq] = useState<CopyRequest | null>(null);
+  const [timingOpen, setTimingOpen] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [timingAt, setTimingAt] = useState(0);
+  const [notifyReq, setNotifyReq] = useState<{ cueIds: string[]; label: string } | null>(null);
+  const [moveNote, setMoveNote] = useState("");
+  const revealAfterSwitch = useRef<string | null>(null);
+  const [depNote, setDepNote] = useState<string | null>(null);
+  const [follow, setFollow] = useState(initialFollow);
+  const rowLocks = useRowLocks(eventId);
+  const [filters, setFilters] = useState<FilterKey[]>([]);
+  // KF-079: rows this person hid. Kept in this browser only; the plan, timing, exports and other people never see it.
+  const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => {
+    try {
+      const raw = globalThis.localStorage?.getItem(hiddenKey(eventId));
+      const a = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(a) ? a.filter((x): x is string => typeof x === "string").slice(0, 2000) : []);
+    } catch {
+      return new Set();
+    }
+  });
+  const saveHidden = (next: Set<string>) => {
+    setHiddenIds(next);
+    try { globalThis.localStorage?.setItem(hiddenKey(eventId), JSON.stringify([...next])); } catch { /* lasts for this visit only */ }
+  };
+  // KF-049: moving the live cue, or another cue across it, is asked first.
+  const moveConfirm = useConfirmDialog<{ effect: NonNullable<LiveMoveEffect>; run: () => Promise<void> }>();
   const deleteSessionConfirm = useConfirmDialog<Session>();
+  // KF-021: archived shows are hidden from this picker unless asked for (the open one always stays).
+  const [showArchived, setShowArchived] = useState(false);
+  // Each open dialog carries its own token and the session it was opened for. A completion (which can arrive after the
+  // dialog was closed and another opened, even for the same cue) may only close, reset or touch the dialog that STARTED it.
+  const [cancelCueState, setCancelCueState] = useState<{ token: number; row: ProgramRow; sessionId: string } | null>(null);
+  const cancelCue = cancelCueState?.row ?? null;
+  const [lifecycleDialog, setLifecycleDialogState] = useState<{ token: number; action: LifecycleAction; session: Session } | null>(null);
+  const setLifecycleDialog = (d: { action: LifecycleAction; session: Session } | null) =>
+    setLifecycleDialogState(d ? { token: nextDialogToken(), ...d } : null);
   const resetSessionConfirm = useConfirmDialog<Session>();
   // Whether the currently-open Add/Edit Item form has unsaved changes —
   // gates the Add/Edit Item Modal's close affordances (backdrop click, the
@@ -264,10 +488,14 @@ export default function CueSheetPage() {
   // See program-form.tsx's onDirtyChange and the confirmDiscardOpen dialog
   // below.
   const [itemFormDirty, setItemFormDirty] = useState(false);
+  // KF-053: dirty plus "a save is waiting" / "outcome unknown" — what closing
+  // or leaving would put at risk. Drives the discard prompt, its wording, the
+  // reload/tab-close warning and the Back handling below.
+  const [itemFormProtection, setItemFormProtection] = useState<EditorProtection>(null);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
   function requestClosePanel() {
-    if (itemFormDirty) {
+    if (itemFormDirty || itemFormProtection !== null) {
       setConfirmDiscardOpen(true);
       return;
     }
@@ -277,8 +505,99 @@ export default function CueSheetPage() {
   function confirmDiscardAndClose() {
     setConfirmDiscardOpen(false);
     setItemFormDirty(false);
+    setItemFormProtection(null);
     setPanel("none");
   }
+
+  // Add cue, optionally starting in a given section of the viewed session.
+  function openAddCue(partitionId: string | null) {
+    setCreatePartitionId(partitionId);
+    setPanel("create");
+  }
+
+  // KF-019. The destination is the session being VIEWED; it is shown in the form.
+  function openAddSection() {
+    if (itemFormDirty || itemFormProtection !== null) {
+      toast.info("Finish or close the cue you are editing first. Nothing was lost.");
+      return;
+    }
+    // An unresolved attempt keeps its own destination, whatever is viewed now.
+    setSectionTarget(sectionState.attempt?.sessionId ?? activeSessionId);
+    setPanel("none");
+    setSectionOpen(true);
+  }
+  function requestCloseSection() {
+    if (sectionState.phase === "idle" && (sectionValues.label.trim() !== "" || sectionValues.startTime.trim() !== "")) {
+      setSectionDiscardOpen(true);
+      return;
+    }
+    sectionCtl.clearRejection();
+    setSectionOpen(false);
+  }
+  function discardSection() {
+    setSectionDiscardOpen(false);
+    sectionCtl.clearRejection();
+    setSectionValues({ label: "", startTime: "", allowDuplicateName: false });
+    setSectionOpen(false);
+  }
+  function submitSection() {
+    sectionCtl.submit({ sessionId: sectionTarget, label: sectionValues.label, startTime: sectionValues.startTime, allowDuplicateName: sectionValues.allowDuplicateName });
+  }
+
+  // Which Add/Edit cue editor is open (null when none). Other panels (import,
+  // sessions) are untouched by the history and unload handling.
+  const editorKey = panel === "create" && activeSessionId ? "create" : typeof panel === "object" && "edit" in panel ? `edit:${panel.edit.id}` : null;
+  const editorProtected = editorKey !== null && (itemFormDirty || itemFormProtection !== null);
+
+  // Reload / tab close: the browser's own "Leave site?" warning, attached only
+  // while the open editor has something at risk. Browsers control the text,
+  // and mobile process termination may not fire this at all.
+  const sectionAtRisk = sectionState.phase !== "idle" || (sectionOpen && (sectionValues.label.trim() !== "" || sectionValues.startTime.trim() !== ""));
+  useEffect(() => {
+    if (!editorProtected && !sectionAtRisk) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [editorProtected, sectionAtRisk]);
+
+  // Sign-out asks BEFORE it sends anything (Settings 10 R1 M4): the auth provider reads this risk at the moment a sign-out is requested. It reports only; nothing here saves, stores or cancels.
+  const planRisk = useRef<WorkRisk>("none");
+  useEffect(() => {
+    planRisk.current = editorProtected
+      ? itemFormProtection === "unknown" ? "unknown" : itemFormProtection === "pending" ? "sending" : "unsaved"
+      : sectionState.phase === "unknown" ? "unknown" : sectionState.phase === "sending" ? "sending" : sectionAtRisk ? "unsaved" : "none";
+  });
+  useEffect(() => registerWorkRisk("Plan", () => planRisk.current), []);
+
+  // Browser Back closes the open editor instead of leaving Plan (see
+  // lib/editor-history-owner.ts). The owner is created after mount; its
+  // callbacks read the latest values through this ref.
+  const editorHistory = useRef<EditorHistoryOwner | null>(null);
+  const editorBackState = useRef({ protected: false });
+  useEffect(() => {
+    editorBackState.current.protected = editorProtected;
+  });
+  useEffect(() => {
+    const owner = new EditorHistoryOwner(window, {
+      isProtected: () => editorBackState.current.protected,
+      onBackClose: () => setPanel("none"),
+      onBackProtected: () => setConfirmDiscardOpen(true),
+    });
+    editorHistory.current = owner;
+    return () => {
+      owner.dispose();
+      editorHistory.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    const owner = editorHistory.current;
+    if (!owner) return;
+    if (editorKey) owner.open(editorKey);
+    else owner.close();
+  }, [editorKey]);
   // Deletes are delayed, not immediate — the row disappears from view right
   // away, but the actual DELETE only fires after this window, so "Undo" in
   // the toast can cancel it outright instead of needing to reconstruct a
@@ -309,7 +628,7 @@ export default function CueSheetPage() {
       sessionLabel: choice.sessionLabel,
     });
     if (plan.kind === "refuse-locked") {
-      toast.error("Locked by another operator", { label: "Take Over", onClick: () => claimControl(true) });
+      toast.error("Locked by another operator", { label: "Take Over", onClick: () => setTakeoverOpen(true) });
       return;
     }
     if (plan.kind === "toast-then-navigate") toast.info(plan.message);
@@ -324,14 +643,40 @@ export default function CueSheetPage() {
     router.push(`/e/${eventId}/operator`);
   }
 
-  async function loadRows(sessionId: string) {
+  async function loadRows(sessionId: string): Promise<ReloadOutcome> {
     latestRequestedSessionId.current = sessionId;
     setLoadingRows(true);
+    // A retry starts clean: this session is "checking" again, not "failed".
+    setRowsErrorFor((e) => (e === sessionId ? null : e));
+    // Any failure (rejected fetch, unreadable body, HTTP error) is recorded
+    // for this session. Rows already held FOR THIS SESSION are kept as the
+    // last good list; rows held for another session are dropped so they can
+    // never be shown under this session's name.
+    const fail = () => {
+      if (latestRequestedSessionId.current !== sessionId) return;
+      setRowsErrorFor(sessionId);
+      if (rowsSessionIdRef.current !== sessionId) setRows(null);
+    };
     try {
       const res = await fetch(`/api/programs?eventId=${encodeURIComponent(eventId)}&sessionId=${encodeURIComponent(sessionId)}`);
       const data = await res.json();
-      if (latestRequestedSessionId.current !== sessionId) return;
-      setRows(data.programs ?? []);
+      if (latestRequestedSessionId.current !== sessionId) return "stale";
+      const outcome = interpretProgramsResponse<ProgramRow>(res.ok, data);
+      if (!outcome.ok) {
+        fail();
+        return "failed";
+      }
+      setRows(outcome.rows);
+      rowsSessionIdRef.current = sessionId;
+      setRowsSessionId(sessionId);
+      const at = Date.now();
+      setRowsLoadedAt(at);
+      bulk.noteRowsLoaded(at);
+      return "ok";
+    } catch {
+      if (latestRequestedSessionId.current !== sessionId) return "stale";
+      fail();
+      return "failed";
     } finally {
       if (latestRequestedSessionId.current === sessionId) setLoadingRows(false);
     }
@@ -345,21 +690,169 @@ export default function CueSheetPage() {
     // Standard fetch-on-mount pattern, not the derived-state anti-pattern
     // this rule targets — loadRows' setLoadingRows(true) is a side effect
     // of kicking off the fetch, not a synchronous state derivation.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (activeSessionId && rows === null) loadRows(activeSessionId);
+    // Refetch whenever the effective session differs from the last one
+    // requested (F06: the viewed session can resolve after a first fetch,
+    // e.g. an invalid ?session= falling back once sessions load).
+    if (activeSessionId && (rows === null || latestRequestedSessionId.current !== activeSessionId)) loadRows(activeSessionId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSessionId]);
 
-  function loadAuditoriums() {
-    fetch(`/api/auditoriums?eventId=${encodeURIComponent(eventId)}`)
-      .then((res) => res.json())
-      .then((data) => setAuditoriums(data.auditoriums ?? []))
-      .catch(() => {});
-  }
-
+  // KF-078: restore this session's collapsed sections once its sections are
+  // known (stale ids are dropped). Unreadable storage means all expanded.
   useEffect(() => {
-    loadAuditoriums();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- loadAuditoriums is stable across the eventId this effect keys on
+    if (!activeSessionId) return;
+    let raw: string | null = null;
+    try {
+      raw = window.localStorage.getItem(storageKey(eventId, activeSessionId));
+    } catch {
+      raw = null;
+    }
+    const valid = [NO_SECTION_KEY, ...(sessions.find((x) => x.id === activeSessionId)?.partitions ?? []).map((p) => p.id)];
+    const restored = parseStored(raw, valid);
+    collapsedRef.current = restored;
+    // Reading an external store on session change, not deriving state from props.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setCollapsed(restored);
+  }, [eventId, activeSessionId, sessions]);
+
+  // KF-019: the section controller follows the page lifecycle (strict-mode safe), and its
+  // callbacks always see the current render.
+  useEffect(() => {
+    sectionCtl.activate();
+    return () => sectionCtl.dispose();
+  }, [sectionCtl]);
+  useEffect(() => {
+    sectionCtl.bind({
+      onCreated: (section, replayed) => {
+      setConfirmedSections((prev) => (prev.some((c) => c.id === section.id) ? prev : [...prev, section]));
+      void refetchSessions(eventId);
+      sectionCtl.acknowledge();
+      setSectionOpen(false);
+      setSectionDiscardOpen(false);
+      setSectionValues({ label: "", startTime: "", allowDuplicateName: false });
+      setPendingSectionFocus(section.id);
+      toast.success(replayed ? `Section “${section.label}” is in place` : `Section “${section.label}” added`, {
+        label: "Add cue",
+        onClick: () => openAddCue(section.id),
+      });
+      },
+      onLateCreated: () => {
+        void refetchSessions(eventId);
+      },
+    });
+  });
+  // Drop a locally-held section once the shared store delivers it (or after a refetch says otherwise).
+  useEffect(() => {
+    const stored = new Set(sessions.flatMap((x) => x.partitions.map((p) => p.id)));
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setConfirmedSections((prev) => (prev.some((c) => stored.has(c.id)) ? prev.filter((c) => !stored.has(c.id)) : prev));
+  }, [sessions]);
+
+  // Keep the bulk controller's callbacks and reload pointing at the current render.
+  useEffect(() => {
+    bulk.bind({
+      reload: loadRows,
+      onApplied: (op) => {
+        // KF-057/059: a successful edit keeps the selection (so the next change needs no re-selecting); if the server left locked cues out, ONLY those stay
+        // selected, so the retry is exactly the unresolved ones.
+        const skipped = bulk.getState().skippedIds;
+        if (skipped.length > 0) toast.info(bulk.getState().message?.text ?? op.label);
+        else toast.success(op.label);
+        setBulkEditOpen(false);
+        setSelected((cur) => retainSelection(cur, new Set((rowsRef.current ?? []).map((r) => r.id)), skipped.length > 0 ? skipped : undefined));
+      },
+      onAbandoned: (text) => toast.info(text),
+    });
+  });
+  useEffect(() => () => bulk.cancel(), [bulk]);
+
+  // Reset per-session view state whenever the effective session changes,
+  // whichever path changed it (see viewed-session-reset.ts).
+  const lastViewedSessionId = useRef<string | null>(null);
+  useEffect(() => {
+    const prev = lastViewedSessionId.current;
+    // `||`, not `??`: activeSessionId is "" while sessions are empty, and
+    // "" -> id is a first resolution, not a change.
+    const next = activeSessionId || null;
+    if (next === null) return;
+    lastViewedSessionId.current = next;
+    if (!viewedSessionChanged(prev, next)) return;
+    setSelected(new Set());
+    setSearch("");
+    setBulkEditOpen(false);
+    bulk.sessionChanged(next);
+    lastSelectedId.current = null;
+    // KF-004: a different session's schedule checks start collapsed.
+    scheduleDisclosure.setOpen(false);
+    scheduleDisclosure.setFeedback(null);
+    pendingReveal.current = revealAfterSwitch.current;
+    revealAfterSwitch.current = null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSessionId]);
+
+  // F06: a ?session= change on this same route (e.g. a link or Back/Forward
+  // between two Plan URLs) updates the viewed session instead of being
+  // ignored after mount.
+  const sessionParam = searchParams.get("session");
+  useEffect(() => {
+    if (sessionParam && sessionParam !== selectedSessionId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSelectedSessionId(sessionParam);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionParam]);
+
+  // F06: restore the last viewed session for this tab when the URL doesn't
+  // name one (e.g. arriving from the Plan nav tab).
+  useEffect(() => {
+    if (searchParams.get("session") || sessions.length === 0) return;
+    let stored: string | null = null;
+    try {
+      stored = sessionStorage.getItem(viewStorageKey);
+    } catch {}
+    if (stored && stored !== activeSessionId && sessions.some((s) => s.id === stored)) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSelectedSessionId(stored);
+      loadRows(stored);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessions.length]);
+
+  // F06: a viewed session that no longer exists falls back deliberately and
+  // says so, instead of silently showing a different session.
+  useEffect(() => {
+    if (selectedSessionId && sessions.length > 0 && !selectedIsValid) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setViewNotice("The session you were viewing isn't available anymore, so this shows the current session instead.");
+      setSelectedSessionId(null);
+    }
+  }, [selectedSessionId, sessions.length, selectedIsValid]);
+
+  // F06: mirror the viewed session into the URL (replace, so picking
+  // sessions doesn't flood history) and per-tab storage.
+  useEffect(() => {
+    if (!activeSessionId) return;
+    if (searchParams.get("session") !== activeSessionId) {
+      const params = new URLSearchParams(searchParams.toString());
+      params.set("session", activeSessionId);
+      router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+    }
+    try {
+      sessionStorage.setItem(viewStorageKey, activeSessionId);
+    } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSessionId]);
+
+  // The cue form's auditorium choices come from the same strict, bounded read as Settings -> Auditoriums (lib/auditoriums/read.ts): a failed read is not "no rooms", a transient failure keeps
+  // the last good list, and a 401/403/404 clears it. An answer for another event, or after leaving, is ignored.
+  useEffect(() => {
+    let live = true;
+    readAuditoriums(eventId).then((r) => {
+      if (!live) return;
+      if (r.kind === "ready") setAuditoriums(r.rooms.map((x) => ({ id: x.id, name: x.name })));
+      else if (isRoomsBoundary(r.failure)) setAuditoriums([]);
+    });
+    return () => { live = false; };
   }, [eventId]);
 
   function scheduleDelete(toRemove: ProgramRow[]) {
@@ -380,7 +873,7 @@ export default function CueSheetPage() {
     }, 5000);
     pendingDeleteTimers.current.set(key, timer);
 
-    toast.success(ids.length === 1 ? "Item deleted" : `${ids.length} items deleted`, {
+    toast.success(ids.length === 1 ? "Cue deleted" : `${ids.length} cues deleted`, {
       label: "Undo",
       onClick: () => {
         const pending = pendingDeleteTimers.current.get(key);
@@ -393,8 +886,45 @@ export default function CueSheetPage() {
     });
   }
 
+  // R10: deleting from a row's menu removes the element that had focus.
+  // Move focus to the next surviving row (or the previous one, or Add cue
+  // when the list empties) after the row leaves the DOM. Delayed delete and
+  // Undo are unchanged.
+  function deleteRowKeepingFocus(row: ProgramRow) {
+    const order = filteredRows ?? rows ?? [];
+    const index = order.findIndex((r) => r.id === row.id);
+    const neighbor = order[index + 1] ?? order[index - 1] ?? null;
+    // Inventory KF-049: the cue that is on air (or held) right now is the live
+    // structure of the run; deleting it takes a deliberate confirm.
+    if (liveCueAmong([row], liveRisk)) {
+      deleteConfirm.request([row]);
+      return;
+    }
+    // KF-065: say what hangs on this cue BEFORE it goes. Nothing attached → the usual quick delete with Undo. Something attached, or the check
+    // itself failed → a confirm that says so (a failed check is never read as "nothing depends on it").
+    void fetch(`/api/programs/${encodeURIComponent(row.id)}/dependents?eventId=${encodeURIComponent(eventId)}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("check failed"))))
+      .then((d: { sentence?: string }) => (d.sentence ? d.sentence : ""))
+      .catch(() => "Couldn't check what depends on this cue.")
+      .then((note) => {
+        if (note) {
+          setDepNote(note);
+          deleteConfirm.request([row]);
+          return;
+        }
+        scheduleDelete([row]);
+      });
+    setTimeout(() => {
+      const target = neighbor
+        ? document.querySelector<HTMLElement>(`[data-row-id="${neighbor.id}"] button[title]`)
+        : document.querySelector<HTMLElement>('button[aria-label="Add cue"]');
+      target?.focus();
+    }, 0);
+  }
+
   function handleDeleteConfirmed() {
     const rowsToDelete = deleteConfirm.pending;
+    setDepNote(null);
     deleteConfirm.cancel();
     if (!rowsToDelete || rowsToDelete.length === 0) return;
     scheduleDelete(rowsToDelete);
@@ -422,8 +952,14 @@ export default function CueSheetPage() {
     const newIndex = group.rows.findIndex((r) => r.id === over.id);
     if (oldIndex === -1 || newIndex === -1) return;
 
+    await persistMove(group, groupIndex, allGroups, oldIndex, newIndex);
+  }
+
+  // Shared by drag, keyboard drag and the Move up/down menu actions (F05:
+  // a click/tap alternative to dragging, WCAG 2.5.7) — one server path.
+  async function persistMove(group: PartitionGroup, groupIndex: number, allGroups: PartitionGroup[], oldIndex: number, newIndex: number, confirmed = false): Promise<void> {
     const reordered = arrayMove(group.rows, oldIndex, newIndex);
-    const movedId = String(active.id);
+    const movedId = group.rows[oldIndex].id;
     const newPosInGroup = reordered.findIndex((r) => r.id === movedId);
     // Front of this partition's group — afterId is the last row of the
     // *previous* group (so the move still lands inside this partition's
@@ -434,12 +970,22 @@ export default function CueSheetPage() {
         ? (allGroups[groupIndex - 1]?.rows.at(-1)?.id ?? null)
         : reordered[newPosInGroup - 1].id;
 
+    if (!confirmed) {
+      const effect = liveMoveEffect(rows ?? [], movedId, afterId, liveRisk);
+      if (effect) {
+        moveConfirm.request({ effect, run: () => persistMove(group, groupIndex, allGroups, oldIndex, newIndex, true) });
+        return;
+      }
+    }
+
     const res = await fetch("/api/programs/move", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ eventId, id: movedId, afterId, partitionId: group.partitionId }),
     });
     if (res.ok) {
+      const ins = insertionAfterMove(group.rows.map((r) => r.name), oldIndex, newIndex);
+      if (ins) setMoveNote(describeMoved(group.rows[oldIndex].name, ins));
       loadRows(activeSessionId);
     } else {
       toast.error("Couldn't reorder. Try again.");
@@ -451,70 +997,23 @@ export default function CueSheetPage() {
   // whatever's actually visible), matching the common spreadsheet/file-
   // manager convention rather than inventing a new one.
   function toggleSelected(id: string, checked: boolean, shiftKey: boolean) {
-    if (shiftKey && lastSelectedId.current && filteredRows) {
-      const ids = filteredRows.map((r) => r.id);
-      const a = ids.indexOf(lastSelectedId.current);
-      const b = ids.indexOf(id);
-      if (a !== -1 && b !== -1) {
-        const [from, to] = a < b ? [a, b] : [b, a];
-        setSelected((prev) => {
-          const next = new Set(prev);
-          for (let i = from; i <= to; i++) next.add(ids[i]);
-          return next;
-        });
-        lastSelectedId.current = id;
-        return;
-      }
-    }
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (checked) next.add(id);
-      else next.delete(id);
-      return next;
-    });
+    // lib/selection.ts: one tested rule for click and Shift-range over the rows as shown.
+    const shownIds = (filteredRows ?? []).map((r) => r.id);
+    const anchor = lastSelectedId.current;
+    setSelected((prev) => applyToggle(prev, shownIds, id, checked, shiftKey, anchor).selected);
     lastSelectedId.current = id;
   }
 
-  async function handleBulkFieldEdit(field: string, value: string | null) {
-    setBulkApplying(true);
-    try {
-      const res = await fetch("/api/programs/bulk", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ eventId, ids: Array.from(selected), field, value }),
-      });
-      if (res.ok) {
-        toast.success(`${selected.size} items updated`);
-        setBulkEditOpen(false);
-        setSelected(new Set());
-        loadRows(activeSessionId);
-      } else {
-        toast.error("Couldn't apply the bulk edit. Try again.");
-      }
-    } finally {
-      setBulkApplying(false);
-    }
-  }
-
-  async function handleBulkMoveToPartition(partitionId: string | null) {
-    setBulkApplying(true);
-    try {
-      const res = await fetch("/api/programs/bulk", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ eventId, ids: Array.from(selected), partitionId }),
-      });
-      if (res.ok) {
-        toast.success(`${selected.size} items moved`);
-        setBulkEditOpen(false);
-        setSelected(new Set());
-        loadRows(activeSessionId);
-      } else {
-        toast.error("Couldn't move the selected items. Try again.");
-      }
-    } finally {
-      setBulkApplying(false);
-    }
+  // KF-058: the preview has already told the operator exactly which cues
+  // change; only those ids are sent, as one request. If its answer is lost the
+  // controller reloads this session read-only and keeps Apply off until the
+  // rows are fresh (lib/bulk-apply.ts). Nothing is ever resent automatically.
+  function handleBulkApply({ op, ids }: BulkApply) {
+    if (ids.length === 0 || !activeSessionId) return;
+    // skipLocked: a cue someone locks AFTER the preview is left out and reported, not written; the preview already lists the ones locked when it was built.
+    const body = op.kind === "partition" ? { eventId, ids, partitionId: op.partitionId, skipLocked: true } : { eventId, ids, field: op.kind, value: op.value, skipLocked: true };
+    const noun = `${ids.length} ${ids.length === 1 ? "cue" : "cues"}`;
+    void bulk.run(activeSessionId, body, ids, op.kind === "partition" ? `${noun} moved` : `${noun} updated`);
   }
 
   async function handleDeleteSessionConfirmed() {
@@ -540,13 +1039,17 @@ export default function CueSheetPage() {
   }
 
   const sessionOptions = sessions.map((s) => ({ id: s.id, label: `${s.dayLabel} • ${s.sessionLabel}` }));
-  const partitionsBySession = Object.fromEntries(sessions.map((s) => [s.id, s.partitions]));
+  // Sections the server confirmed but the shared store has not delivered yet are included, so the
+  // picker, bulk move and list never lag behind a confirmed create.
+  const sectionsOf = (s: Session) => mergeSections(s.partitions, confirmedSections.filter((c) => c.sessionId === s.id));
+  const partitionsBySession = Object.fromEntries(sessions.map((s) => [s.id, sectionsOf(s)]));
 
   // No search existed here at all — unlike Broadcast Center, which has
   // one for a much shorter list. At the real cue sheet's actual scale
   // (244 items across 6 sessions, measured directly from the real file),
   // scrolling to find one item by eye stops being reasonable.
-  const searchQuery = search.trim().toLowerCase();
+  const searchQuery = search.trim();
+  const searching = searchQuery !== "";
   const activeSession = sessions.find((s) => s.id === activeSessionId);
 
   // Reuses the exact CURRENT/NEXT/ON-DECK vocabulary the Operator Console
@@ -557,9 +1060,44 @@ export default function CueSheetPage() {
   // session currently open here is that one. Viewing a different (planning-
   // only) session shows no live markers at all, same as if nothing were live.
   const isViewingLiveSession = !!state.activeSessionId && state.activeSessionId === activeSessionId;
+  // R7: being the *active* session is not the same as running. Show state
+  // comes from the shared derivation (lib/session-lifecycle.ts).
+  const activeSessionObj = sessions.find((x) => x.id === state.activeSessionId);
+  const activeLifecycle = deriveSessionLifecycle({
+    currentOrder: state.progressBySession[state.activeSessionId]?.currentOrder ?? null,
+    itemCount: activeSessionObj?.items.length ?? 0,
+    pausedAt: state.pausedAt,
+  });
   const liveCurrentOrder = isViewingLiveSession
     ? (state.progressBySession[state.activeSessionId]?.currentOrder ?? null)
     : null;
+  const liveRisk = { running: isViewingLiveSession && (activeLifecycle === "live" || activeLifecycle === "on-hold"), currentOrder: liveCurrentOrder };
+  const liveCueId = isViewingLiveSession && liveRisk.running ? (rows ?? []).find((r) => livePositionFor(r.sort_order, liveCurrentOrder) === "current")?.id ?? null : null;
+  const liveCueIdRef = useRef<string | null>(null);
+  const followRef = useRef(follow);
+  useEffect(() => { followRef.current = follow; });
+  // Scrolls only; keyboard focus is never moved (KF-080).
+  const scrollToLive = useCallback((id: string | null) => {
+    if (!id) return;
+    document.querySelector<HTMLElement>(`[data-row-id="${window.CSS.escape(id)}"]`)?.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }, []);
+  const applyFollow = useCallback((e: FollowEvent) => {
+    const r = stepFollow(followRef.current, e);
+    followRef.current = r.state;
+    setFollow(r.state);
+    if (r.scroll) scrollToLive(liveCueIdRef.current);
+  }, [scrollToLive]);
+  useEffect(() => { liveCueIdRef.current = liveCueId; });
+  useEffect(() => { if (liveCueId) applyFollow("liveMoved"); }, [liveCueId, applyFollow]);
+  useEffect(() => {
+    const pause = () => applyFollow("userScrolled");
+    const key = (e: KeyboardEvent) => { if (["PageUp", "PageDown", "Home", "End"].includes(e.key)) pause(); };
+    window.addEventListener("wheel", pause, { passive: true });
+    window.addEventListener("touchmove", pause, { passive: true });
+    window.addEventListener("keydown", key);
+    return () => { window.removeEventListener("wheel", pause); window.removeEventListener("touchmove", pause); window.removeEventListener("keydown", key); };
+  }, [applyFollow]);
+  const pendingLiveCue = deleteConfirm.pending ? liveCueAmong(deleteConfirm.pending, liveRisk) : null;
 
   // Memoized — this component has many independent pieces of state
   // (selection, drag, panel toggles) that trigger re-renders without
@@ -571,21 +1109,23 @@ export default function CueSheetPage() {
   // this is advisory only) can't see into groupByPartition (this file,
   // above) to verify it doesn't mutate the rows array passed into it —
   // it only ever pushes into an array it creates itself (`rows: [row]`).
-  // Manually verified safe; disabled for this block rather than restructured.
+  // Manually verified safe. (KF-004: the rule no longer reports on this
+  // block, so its disable/enable pair was dropped as unused.)
+  const activeSections = useMemo(() => mergeSections(activeSession?.partitions ?? [], confirmedSections.filter((c) => c.sessionId === activeSessionId)), [activeSession, confirmedSections, activeSessionId]);
+  const partitionLabels = useMemo(() => new Map(activeSections.map((p) => [p.id, p.label])), [activeSections]);
+  // KF-073/075: matches carry the reason (field and snippet), not just a yes.
+  // The compiler-readiness rule (advisory; the compiler is not enabled) cannot see
+  // that lib/cue-search.ts's functions are pure, so it reports these memos.
   /* eslint-disable react-hooks/preserve-manual-memoization */
-  const filteredRows = useMemo(
-    () =>
-      !searchQuery || !rows
-        ? rows
-        : rows.filter(
-            (r) => r.name.toLowerCase().includes(searchQuery) || (r.presenter ?? "").toLowerCase().includes(searchQuery)
-          ),
-    [rows, searchQuery]
-  );
-  const partitionLabels = useMemo(
-    () => new Map((activeSession?.partitions ?? []).map((p) => [p.id, p.label])),
-    [activeSession]
-  );
+  const matches = useMemo(() => (!searchQuery || !rows ? null : searchCues(rows, searchQuery, partitionLabels)), [rows, searchQuery, partitionLabels]);
+  const liveProtectedIds = useMemo(() => new Set(rows?.filter((r) => livePositionFor(r.sort_order, liveCurrentOrder) === "current").map((r) => r.id) ?? []), [rows, liveCurrentOrder]);
+  const lockedIdSet = useMemo(() => new Set([...rowLocks.locks.keys()]), [rowLocks.locks]);
+  const afterHide = useMemo(() => (rows ? applyHidden(rows, hiddenIds, liveProtectedIds) : null), [rows, hiddenIds, liveProtectedIds]);
+  const afterChips = useMemo(() => (afterHide ? applyFilters(afterHide.kept, filters, { lockedIds: lockedIdSet }, liveProtectedIds) : null), [afterHide, filters, lockedIdSet, liveProtectedIds]);
+  const viewRows = afterChips ? afterChips.kept : rows;
+  const filteredRows = useMemo(() => (!searchQuery || !viewRows ? viewRows : filterCues(viewRows, searchQuery, partitionLabels)), [viewRows, searchQuery, partitionLabels]);
+  // KF-070: the live cue stays visible above filtered results when the search hides it.
+  const pinnedLive = pinnedLiveRow(rows ?? [], filteredRows ?? [], liveRisk.running ? liveCurrentOrder : null, searching);
   // Grouping (and therefore drag-and-drop) only makes sense against the
   // full, unfiltered order — same reasoning the old arrow-based reorder
   // already had for hiding its controls while a search is active, since a
@@ -594,7 +1134,121 @@ export default function CueSheetPage() {
     () => (searchQuery || !filteredRows ? [] : groupByPartition(filteredRows, partitionLabels)),
     [searchQuery, filteredRows, partitionLabels]
   );
+  // Empty sections are placed by lib/sections.ts without touching populated groups or their drag indexes.
+  const displayItems = useMemo(() => (searchQuery ? [] : placeEmptySections(partitionGroups, activeSections)), [searchQuery, partitionGroups, activeSections]);
   /* eslint-enable react-hooks/preserve-manual-memoization */
+  // After a create, bring the new section into view and move focus to its heading.
+  useEffect(() => {
+    if (!pendingSectionFocus) return;
+    const el = document.querySelector<HTMLElement>(`[data-section-heading="${pendingSectionFocus}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: "center" });
+    el.focus({ preventScroll: true });
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setPendingSectionFocus(null);
+  }, [pendingSectionFocus, displayItems]);
+
+  const searchSummary = summarizeSearch(search, filteredRows?.length ?? 0, rows?.length ?? 0);
+
+  // KF-078. Rows of a collapsed section are not drawn, but `rows` is untouched,
+  // so totals, schedule checks, exports and bulk actions still see them. Live
+  // cues (current / next / on deck) stay drawn so the running show is never
+  // hidden.
+  const isLiveRow = (r: ProgramRow) => livePositionFor(r.sort_order, liveCurrentOrder) !== null;
+  const collapsibleKeys = partitionGroups.filter((g) => g.label).map((g) => sectionKey(g.partitionId));
+  function updateCollapsed(next: ReadonlySet<string>) {
+    collapsedRef.current = next;
+    setCollapsed(next);
+    try {
+      window.localStorage.setItem(storageKey(eventId, activeSessionId), serialize(next));
+    } catch {
+      /* private mode or blocked storage: the preference just isn't remembered */
+    }
+  }
+  const visibleIds = new Set<string>();
+  if (rows) {
+    if (searchQuery) for (const r of filteredRows ?? []) visibleIds.add(r.id);
+    else
+      for (const g of partitionGroups) {
+        const v = sectionView(g.rows, !!g.label && collapsed.has(sectionKey(g.partitionId)), (r) => livePositionFor(r.sort_order, liveCurrentOrder) !== null);
+        for (const r of v.shown) visibleIds.add(r.id);
+      }
+  }
+  const liveIds = new Set<string>(
+    liveRisk.running && liveCurrentOrder !== null ? (rows ?? []).filter((r) => r.sort_order === liveCurrentOrder).map((r) => r.id) : []
+  );
+
+
+  // KF-004 schedule checks. Always the full, unfiltered rows of the VIEWED
+  // session (never filteredRows, never state.activeSessionId's list), paired
+  // with that same session's partitions. Anything that isn't a matched pair
+  // shows as checking / unavailable, never as "no issues".
+  const scheduleChecks = useMemo(
+    () =>
+      deriveScheduleChecksView<ProgramRow>({
+        viewedSessionId: activeSessionId || null,
+        viewedPartitions: activeSession
+          ? activeSession.partitions.map((p) => ({ id: p.id, label: p.label, startTime: p.startTime }))
+          : null,
+        rows,
+        rowsSessionId,
+        rowsErrorFor,
+        rowSessionId: (r) => r.session_id,
+        toCue: (r) => ({
+          id: r.id,
+          name: r.name,
+          order: r.sort_order,
+          type: r.type,
+          partitionId: r.partition_id,
+          timeIsComputed: r.time_is_computed,
+          start: r.start_time,
+          end: r.end_time,
+          durationMinutes: r.duration,
+          auditoriumId: r.auditorium_id,
+        }),
+      }),
+    [activeSessionId, activeSession, rows, rowsSessionId, rowsErrorFor]
+  );
+
+  function showScheduleCue(cueId: string): ShowCueOutcome {
+    if (!rows?.some((r) => r.id === cueId)) {
+      if (activeSessionId) loadRows(activeSessionId);
+      return "missing";
+    }
+    if (search.trim() !== "") {
+      // Rows are a flat filtered list right now; show the full list first.
+      pendingReveal.current = cueId;
+      setSearch("");
+      return "shown-search-cleared";
+    }
+    // A cue inside a collapsed section is expanded first, then revealed.
+    const row = rows.find((r) => r.id === cueId);
+    const key = sectionKey(row?.partition_id ?? null);
+    if (collapsedRef.current.has(key)) {
+      pendingReveal.current = cueId;
+      updateCollapsed(without(collapsedRef.current, key));
+      return "shown";
+    }
+    revealRow(cueId);
+    return "shown";
+  }
+
+  function revealRow(cueId: string) {
+    const el = document.querySelector<HTMLElement>(`[data-row-id="${window.CSS.escape(cueId)}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    el.focus({ preventScroll: true });
+    el.classList.add("ring-2", "ring-inset", "ring-accent");
+    window.setTimeout(() => el.classList.remove("ring-2", "ring-inset", "ring-accent"), 1800);
+  }
+
+  // After a cleared search re-renders the full list, reveal the pending cue.
+  useEffect(() => {
+    const id = pendingReveal.current;
+    if (!id || search.trim() !== "") return;
+    pendingReveal.current = null;
+    revealRow(id);
+  }, [search, rows, collapsed]);
 
   // Planning intelligence — only what's honestly derivable from data
   // already on every row, not an invented readiness score. Total is the
@@ -613,14 +1267,25 @@ export default function CueSheetPage() {
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (panel !== "none") return;
-      const el = e.target as HTMLElement | null;
-      const typing =
-        el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el?.isContentEditable;
+      const typing = !shortcutAllowed(e, e.target as HTMLElement | null, { allowModifiers: true });
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a" && !typing) {
         if (!filteredRows || filteredRows.length === 0) return;
         e.preventDefault();
         setSelected(new Set(filteredRows.map((r) => r.id)));
+        return;
+      }
+      if (e.key === "?" && !typing && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        setShortcutsOpen(true);
+        return;
+      }
+      // Arrow keys move only when a ROW itself has focus, never from a button, field or menu inside it (KF-055).
+      const rowEl = (e.target as HTMLElement | null)?.closest?.("[data-row-id]") as HTMLElement | null;
+      if (isNavKey(e.key) && !typing && !e.metaKey && !e.ctrlKey && !e.altKey && rowEl && e.target === rowEl && filteredRows) {
+        const to = nextRowId(filteredRows.map((r) => r.id), rowEl.dataset.rowId ?? null, e.key);
+        e.preventDefault();
+        if (to) document.querySelector<HTMLElement>(`[data-row-id="${window.CSS.escape(to)}"]`)?.focus();
         return;
       }
       if (e.key === "Escape" && !typing) {
@@ -639,24 +1304,145 @@ export default function CueSheetPage() {
   // than kept at permanent equal weight with Session/Import/Add item in the
   // sticky row below. This is also what keeps that row reliably one line
   // at every breakpoint — see the row's own comment on why that matters.
-  const moreItems: OverflowMenuItem[] = [
+  // Review 05: one named menu for moving data in and out, kept apart from
+  // session admin below, so "Add cue" is the only primary on the bar.
+  const ioItems: OverflowMenuItem[] = [
+    ...(canEdit ? [{ label: "Templates…", icon: ClipboardList, onClick: () => setTemplatesOpen(true) }] : []),
+    { label: "Timing details…", icon: Clock, onClick: () => { setTimingAt(Date.now()); setTimingOpen(true); } },
+    { label: "Search this event…", icon: Search, onClick: () => setEventSearchOpen(true) },
+    { label: "Columns and density…", icon: Columns3, onClick: () => setViewOptionsOpen(true) },
+    ...(canEdit ? [{ label: "Give cues published numbers", icon: ClipboardList, onClick: () => {
+      void fetch(`/api/events/${encodeURIComponent(eventId)}/published-numbers`, { method: "POST" })
+        .then((r) => r.json().then((d) => ({ r, d })))
+        .then(({ r, d }) => {
+          if (!r.ok || !d.ok) { toast.error(d.error ?? "Couldn't give cues numbers."); return; }
+          toast.success(d.assigned > 0 ? `${d.assigned} cue${d.assigned === 1 ? "" : "s"} got a published number. Show the Cue # column to see them; they do not change when you reorder.` : "Every cue already has a published number.");
+          if (activeSessionId) void loadRows(activeSessionId);
+        })
+        .catch(() => toast.error("Couldn't reach the server. Check the Cue # column before trying again."));
+    } }] : []),
+    ...(canEdit ? [{ label: "Deleted cues…", icon: Undo2, onClick: () => setDeletedOpen(true) }] : []),
+    { label: "Keyboard shortcuts", icon: Keyboard, onClick: () => setShortcutsOpen(true) },
+    ...(canEdit ? [{ label: "Import cue sheet…", icon: Upload, onClick: () => setPanel("upload") }] : []),
     {
-      label: "Export Excel",
+      // Inventory KF-086/087/085: one place to export, with a look at exactly what will leave (columns, private fields, draft or issued, time zone)
+      // before it does. Excel, CSV and JSON, whole event or one session, from the plan now or from a chosen issued version.
+      label: "Export…",
       icon: Download,
-      href: `/api/cue-sheet/export?eventId=${encodeURIComponent(eventId)}`,
+      onClick: () => setExportOpen(true),
     },
     {
-      label: "Export PDF",
+      // Inventory KF-114/116: stored, unchangeable copies of the plan and their diffs.
+      label: "Issued versions…",
+      icon: ClipboardList,
+      href: `/e/${eventId}/operator/cue-sheet/issues`,
+    },
+    {
+      // Inventory KF-085: versioned, role-scoped emergency pack for paper.
+      label: "Emergency pack (print)",
+      icon: Printer,
+      href: `/e/${eventId}/operator/cue-sheet/emergency`,
+      target: "_blank",
+    },
+    {
+      label: "Print cue sheet (PDF)",
       icon: Printer,
       href: `/e/${eventId}/operator/cue-sheet/print`,
       target: "_blank",
     },
     {
-      label: "Timing Report",
+      label: "Show report: planned vs actual",
       icon: Clock,
       href: `/e/${eventId}/operator/cue-sheet/report`,
       target: "_blank",
     },
+  ];
+
+  // KF-015 / KF-021: the new mutations run through ONE bounded lifecycle that outlives every menu and dialog on this page
+  // (lib/plan/mutation-tracker.ts). A confirmed change, even one confirmed late, refreshes what is shown.
+  const mutations = useCreateMutations(() => {
+    void refetchSessions(eventId);
+    if (latestRequestedSessionId.current) void loadRows(latestRequestedSessionId.current);
+  });
+  const reportMutation = (res: RunResult) => {
+    if (mutations.tracker.isDisposed()) return; // this page is gone: nothing to tell
+    if (res.kind === "ok") toast.success(res.message);
+    else if (res.kind === "refused") toast.error(res.message);
+    else if (res.kind === "unknown") toast.error(`${res.message} It is listed on this page until you check or stop tracking it.`);
+    else toast.error(res.message);
+  };
+
+  const clock = useEventClock();
+  const planView = usePlanView(eventId);
+  const roomNames = useMemo(() => new Map(auditoriums.map((a) => [a.id, a.name])), [auditoriums]);
+  const cols = useMemo(() => shownColumns(planView.prefs, rows ?? [], roomNames), [planView.prefs, rows, roomNames]);
+  const colsUi = useMemo<PlanColsUi>(() => ({ shown: cols.shown, density: planView.prefs.density, rooms: roomNames, pins: pinnedOffsets(cols.shown), hide: (id) => saveHidden(new Set([...hiddenIds, id])) }), [cols.shown, planView.prefs.density, roomNames, hiddenIds]); // eslint-disable-line react-hooks/exhaustive-deps
+  const colsStyle = { "--plan-cols": gridTemplate(cols.shown) } as React.CSSProperties;
+  const [lockTarget, setLockTarget] = useState<ProgramRow | null>(null);
+  const lockUi = useMemo<RowLocksUi | null>(
+    () =>
+      rowLocks.enabled
+        ? { locks: rowLocks.locks, canLock: canEdit, lock: (r) => setLockTarget(r), unlock: (r) => void rowLocks.unlock(r.id, !rowLocks.locks.get(r.id)?.mine).then((res) => (res.ok ? toast.success("Lock released.") : toast.error(res.error ?? "Couldn't release the lock."))) }
+        : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rowLocks.enabled, rowLocks.locks, canEdit]
+  );
+  const lockedByOthers = useMemo(() => new Map([...rowLocks.locks].filter(([, l]) => !l.mine).map(([id, l]) => [id, { ownerName: l.ownerName, reason: l.reason, expiresAt: l.expiresAt }] as const)), [rowLocks.locks]);
+  const rowActions = useMemo<RowActions>(() => {
+    const cueCall = async (row: ProgramRow, kind: "duplicate" | "reinstate") => {
+      const sessionId = activeSessionId;
+      const res =
+        kind === "duplicate"
+          ? await mutations.run({
+              key: `cue:${row.id}:duplicate`,
+              label: `Duplicate “${row.name}”`,
+              url: `/api/programs/${row.id}/duplicate`,
+              body: { eventId },
+              confirms: (j) => (j as { ok?: unknown } | null)?.ok === true,
+              okMessage: `Copied "${row.name}" to the end of its section`,
+              check: checkCopies(eventId, sessionId, row.name, countCopies(rowsRef.current ?? [], row.name)),
+              // Duplicating is not idempotent: a second press after an applied-but-lost answer makes a second copy.
+              stopWarning: "If it did go through, there is already an extra copy. Pressing Duplicate again would add another.",
+            })
+          : await mutations.run({
+              key: `cue:${row.id}:reinstate`,
+              label: `Reinstate “${row.name}”`,
+              url: `/api/programs/${row.id}/cancel`,
+              body: { eventId, restore: true, version: row.version },
+              confirms: (j) => (j as { ok?: unknown } | null)?.ok === true,
+              okMessage: `"${row.name}" reinstated as a draft`,
+              check: checkCueStatus(eventId, sessionId, row.id, row.name),
+              stopWarning: `If it did go through, “${row.name}” will already show as active.`,
+            });
+      reportMutation(res);
+    };
+    return {
+      duplicate: (row) => void cueCall(row, "duplicate"),
+      copyTo: (row) => setCopyReq({ cueIds: [row.id], label: `“${row.name.slice(0, 40)}”` }),
+      comments: (row) => router.push(`/e/${eventId}/records?kind=comment&target=cue:${encodeURIComponent(row.id)}`),
+      notify: (row) => setNotifyReq({ cueIds: [row.id], label: `“${row.name.slice(0, 40)}”` }),
+      cancel: (row) => setCancelCueState({ token: nextDialogToken(), row, sessionId: activeSessionId }),
+      reinstate: (row) => void cueCall(row, "reinstate"),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mutations, toast and the refs are stable for the page's lifetime
+  }, [eventId, activeSessionId]);
+
+  async function setSessionLifecycle(target: Session, action: "restore" | "uncancel") {
+    const name = `${target.dayLabel} • ${target.sessionLabel}`;
+    const res = await mutations.run({
+      key: `session:${target.id}:${action}`,
+      label: `${action === "restore" ? "Restore" : "Undo cancel for"} ${name}`,
+      url: `/api/sessions/${target.id}/archive`,
+      body: { eventId, action },
+      confirms: (j) => (j as { ok?: unknown } | null)?.ok === true,
+      okMessage: action === "restore" ? `${target.sessionLabel} restored` : `${target.sessionLabel} is no longer cancelled`,
+      check: checkSessionFlags(eventId, target.id, name),
+      stopWarning: `If it did go through, ${name} will already show as ${action === "restore" ? "not archived" : "not cancelled"}.`,
+    });
+    reportMutation(res);
+  }
+
+  const moreItems: OverflowMenuItem[] = [
     ...(canEdit
       ? [{ label: "New session", icon: CalendarPlus, onClick: () => setPanel("create-session") }]
       : []),
@@ -680,6 +1466,19 @@ export default function CueSheetPage() {
       : []),
     ...(canEdit && activeSession
       ? [
+          activeSession.archivedAt
+            ? { label: "Restore session", icon: ArchiveRestore, onClick: () => void setSessionLifecycle(activeSession, "restore") }
+            : { label: "Archive session…", icon: Archive, onClick: () => setLifecycleDialog({ action: "archive", session: activeSession }) },
+          activeSession.cancelledAt
+            ? { label: "Undo cancel", icon: Ban, onClick: () => void setSessionLifecycle(activeSession, "uncancel") }
+            : { label: "Cancel session…", icon: Ban, onClick: () => setLifecycleDialog({ action: "cancel", session: activeSession }) },
+        ]
+      : []),
+    ...(archivedCount(sessions) > 0
+      ? [{ label: showArchived ? "Hide archived sessions" : `Show archived sessions (${archivedCount(sessions)})`, icon: Archive, onClick: () => setShowArchived((v) => !v) }]
+      : []),
+    ...(canEdit && activeSession
+      ? [
           {
             label: "Delete session",
             icon: Trash2,
@@ -691,12 +1490,18 @@ export default function CueSheetPage() {
   ];
 
   return (
+    <MutationScope value={mutations}>
+    <RowActionsContext.Provider value={rowActions}>
+    <RowLocksContext.Provider value={lockUi}>
+    <PlanColsContext.Provider value={colsUi}>
     <main className="min-h-screen bg-background pb-28">
       {/* Canonical shell — not sticky: unlike the command row below, nothing
           here is needed while scrolling a long list, and keeping it out of
           the sticky stack is what makes the sticky row's own height
           reliable (see that row's comment). */}
-      <EventShellHeader title="Cue Sheet" connectionStatus={connectionStatus} />
+      <EventShellHeader title="Plan" connectionStatus={connectionStatus} />
+      {/* Changes still waiting for an answer stay here whatever dialog is open or closed, and whichever session is viewed. */}
+      <MutationNotices hideKeys={[...(cancelCue ? [`cue:${cancelCue.id}:cancel`] : []), ...(lifecycleDialog ? [`session:${lifecycleDialog.session.id}:${lifecycleDialog.action}`] : [])]} />
 
       {/* Session context + primary commands — the one sticky band on this
           page (previously two independently-tall bands stacked, and a
@@ -708,12 +1513,14 @@ export default function CueSheetPage() {
           scrolling 244 rows) so it never wraps, which is what makes a
           single fixed `top-14` on the partition headers below correct at
           every breakpoint instead of guessed. */}
-      <div className="sticky top-0 z-20 bg-background/95 backdrop-blur-sm border-b border-line-soft">
-        <div className="flex items-center justify-between gap-3 px-4 sm:px-6 h-14">
+      <div ref={commandBarRef} className="sticky top-0 z-20 data-[tall]:static bg-background/95 backdrop-blur-sm border-b border-line-soft">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 sm:px-6 py-2 min-h-14">
           {sessions.length === 0 ? (
             <p className="text-console-sm text-muted-2 truncate">No sessions yet. Add one to start building the cue sheet.</p>
           ) : (
-            <div className="flex items-center gap-1 min-w-0">
+            <div className="flex flex-1 flex-wrap basis-[min(100%,15rem)] items-center gap-1 min-w-0 sm:flex-none sm:flex-nowrap sm:basis-auto">
+              {/* Names what this picker does BEFORE it is used: it changes the session shown here, never the session on the displays (that is Run's picker). */}
+              <span className="shrink-0 text-console-meta text-muted-2" data-session-picker-role="viewing">Viewing</span>
               <Select
                 value={activeSessionId}
                 onChange={(id) => {
@@ -722,38 +1529,67 @@ export default function CueSheetPage() {
                   setSelected(new Set());
                   loadRows(id);
                 }}
-                options={sessions.map((s) => ({
+                options={pickableSessions(sessions, [activeSessionId], showArchived).map((s) => ({
                   value: s.id,
-                  label: `${s.dayLabel} • ${s.sessionLabel}`,
+                  label: `${s.dayLabel} • ${s.sessionLabel}${sessionStateSuffix(s)}`,
                   description: s.eventName,
                 }))}
                 placeholder="Select a session…"
-                aria-label="Session"
-                className="w-40 sm:w-64"
+                aria-label="Viewing session"
+                className="min-w-0 flex-1 basis-[min(100%,9rem)] sm:flex-none sm:basis-auto sm:w-64"
               />
-              <OverflowMenu items={moreItems} iconOnly label="More session actions" />
+              {moreItems.length > 0 && <OverflowMenu items={moreItems} iconOnly label="Session actions" />}
+              {/* F06: say which session is live when it isn't the one being
+                  viewed, so nobody edits Day 2 believing it's on air. */}
+              {liveSessionInList && !isViewingLiveSession && (
+                // Narrow screens: a compact badge, so the "this isn't the
+                // active session" signal never disappears on phones.
+                <span
+                  className="md:hidden shrink-0 ml-1 rounded-chip border border-status-orange/40 px-1.5 py-0.5 text-console-meta text-status-orange"
+                  title="You're viewing a session that isn't the active session on the displays"
+                >
+                  Not active
+                </span>
+              )}
+              {liveSessionInList && (
+                <span className="hidden md:inline text-console-meta text-muted truncate ml-2">
+                  {isViewingLiveSession ? (
+                    <>
+                      Active session ·{" "}
+                      <span className={activeLifecycle === "live" ? "text-status-green" : activeLifecycle === "on-hold" ? "text-status-orange" : undefined}>
+                        {LIFECYCLE_LABEL[activeLifecycle]}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      Viewing only · Active session:{" "}
+                      {activeSessionObj ? `${activeSessionObj.dayLabel} • ${activeSessionObj.sessionLabel}` : ""} (
+                      {LIFECYCLE_LABEL[activeLifecycle].toLowerCase()})
+                    </>
+                  )}
+                </span>
+              )}
             </div>
           )}
           <div className="flex items-center gap-2 shrink-0">
+            <OverflowMenu items={ioItems} label="Import / export" compactBelowSm triggerIcon={ArrowDownUp} />
+            <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} eventId={eventId} sessions={sessionOptions} activeSessionId={activeSessionId} />
             {canEdit && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setPanel(panel === "upload" ? "none" : "upload")}
-              >
-                <Upload className="h-4 w-4" strokeWidth={2} />
-                <span className="hidden sm:inline">Import</span>
+              <Button variant="secondary" size="sm" onClick={openAddSection} disabled={!activeSessionId} aria-label="Add section">
+                <FolderPlus className="h-4 w-4" strokeWidth={2} />
+                <span className="hidden min-[520px]:inline">Add section</span>
               </Button>
             )}
             {canEdit && (
               <Button
                 variant="primary"
                 size="sm"
-                onClick={() => setPanel(panel === "create" ? "none" : "create")}
+                onClick={() => (panel === "create" ? setPanel("none") : openAddCue(null))}
                 disabled={!activeSessionId}
+                aria-label="Add cue"
               >
                 <Plus className="h-4 w-4" strokeWidth={2} />
-                Add item
+                <span className="hidden min-[400px]:inline">Add cue</span>
               </Button>
             )}
           </div>
@@ -761,6 +1597,32 @@ export default function CueSheetPage() {
       </div>
 
       <div className="px-4 sm:px-6 py-6 max-w-5xl mx-auto flex flex-col gap-6">
+        {sectionState.phase === "unknown" && !sectionOpen && sectionState.attempt && (
+          <div role="alert" className="flex items-start justify-between gap-3 rounded-panel border border-line bg-card px-4 py-3">
+            <p className="text-console-sm text-muted">
+              We couldn’t confirm the section “{sectionState.attempt.label}”. It may or may not exist.
+            </p>
+            <Button variant="secondary" size="sm" onClick={openAddSection}>
+              Review
+            </Button>
+          </div>
+        )}
+        {sectionState.lateNotice && (
+          <div role="status" className="flex items-start justify-between gap-3 rounded-panel border border-line-soft bg-card px-4 py-3">
+            <p className="text-console-sm text-muted">The section “{sectionState.lateNotice.section.label}” you stopped tracking was added after all. It is now in the list.</p>
+            <Button variant="ghost" size="sm" onClick={() => sectionCtl.dismissLateNotice()}>
+              Dismiss
+            </Button>
+          </div>
+        )}
+        {viewNotice && (
+          <div role="status" className="flex items-start justify-between gap-3 rounded-panel border border-line-soft bg-card px-4 py-3">
+            <p className="text-console-sm text-muted">{viewNotice}</p>
+            <Button variant="ghost" size="sm" onClick={() => setViewNotice(null)}>
+              Dismiss
+            </Button>
+          </div>
+        )}
 
         {/* Kramflow UI Shell v2 (Phase 6): a Sheet, not an inline swap that
             replaced the whole item list with a form card — creating or
@@ -818,26 +1680,40 @@ export default function CueSheetPage() {
             three-ish stacked bordered panels this used to render inline in
             the content column (warning box, preview table, and the panel's
             own card, one after another). */}
-        <Modal open={panel === "upload"} onClose={() => setPanel("none")} title={aiEnabled ? "Import cue sheet" : "Import from Excel"} size="xl">
-          {aiEnabled && (
-            <div role="tablist" aria-label="Import method" className="mb-4 flex gap-2">
-              {(["excel", "ai"] as const).map((mode) => (
+        <Modal open={panel === "upload"} onClose={() => setPanel("none")} title="Import cue sheet" size="xl">
+          <div role="tablist" aria-label="Import method" className="mb-2 flex gap-2">
+            {(["excel", "csv", "ai"] as const).map((mode) => {
+              // The AI tab is always listed so its absence is never a mystery; it is
+              // disabled (with the reason shown below) until the server says AI is on.
+              const heldByImport = busyImport !== null && mode !== busyImport;
+              // An AI attempt already in flight stays on screen even if AI is switched off meanwhile:
+              // the commit does not call the model, and unmounting would orphan an unresolved import.
+              const unavailable = (mode === "ai" && !aiEnabled && busyImport !== "ai") || heldByImport;
+              const selected = importMode === mode && !unavailable;
+              return (
                 <button
                   key={mode}
                   type="button"
                   role="tab"
-                  aria-selected={importMode === mode}
-                  onClick={() => setImportMode(mode)}
+                  aria-selected={selected}
+                  aria-disabled={unavailable || undefined}
+                  title={heldByImport ? `${busyImport === "csv" ? "A CSV" : busyImport === "ai" ? "An AI" : "An Excel"} import is still in progress or unresolved. Finish or stop tracking it first.` : unavailable ? "AI import isn't available on this deployment right now" : undefined}
+                  onClick={() => {
+                    if (!unavailable) setImportMode(mode);
+                  }}
                   className={cn(
-                    "rounded-full px-3 py-1.5 text-console-meta font-semibold cursor-pointer",
-                    importMode === mode ? "bg-primary text-background" : "bg-raised text-muted hover:text-primary"
+                    "rounded-full px-3 py-1.5 text-console-meta font-semibold",
+                    unavailable ? "bg-raised text-muted-2 opacity-60 cursor-not-allowed" : "cursor-pointer",
+                    !unavailable && (selected ? "bg-primary text-background" : "bg-raised text-muted hover:text-primary")
                   )}
                 >
-                  {mode === "excel" ? "Excel template" : "Any document (AI)"}
+                  {mode === "excel" ? "Excel template" : mode === "csv" ? "CSV / paste" : "Any document (AI)"}
                 </button>
-              ))}
-            </div>
-          )}
+              );
+            })}
+          </div>
+          {!aiEnabled && <AiAvailabilityNote what="Import from any document" className="mb-4" />}
+          {aiEnabled && <div className="mb-4" />}
           {(() => {
             const handleImported = (done: ImportDone) => {
               setPanel("none");
@@ -852,10 +1728,38 @@ export default function CueSheetPage() {
                 loadRows(choices[0].storedId);
               }
             };
-            return aiEnabled && importMode === "ai" ? (
-              <AiImportPanel eventId={eventId} sessions={sessions} onDone={handleImported} onCancel={() => setPanel("none")} />
+            return importMode === "csv" ? (
+              <CsvImportPanel
+                eventId={eventId}
+                eventName={sessions[0]?.eventName ?? ""}
+                sessions={sessions}
+                defaultSessionId={activeSessionId || null}
+                onDone={handleImported}
+                onCancel={() => setPanel("none")}
+                onLateSuccess={() => refetchSessions(eventId)}
+                onLeftUnresolved={(text) => toast.info(text)}
+                onBusyChange={busyCsv}
+              />
+            ) : (aiEnabled || busyImport === "ai") && importMode === "ai" ? (
+              <AiImportPanel
+                eventId={eventId}
+                sessions={sessions}
+                onDone={handleImported}
+                onCancel={() => setPanel("none")}
+                onLateSuccess={() => refetchSessions(eventId)}
+                onLeftUnresolved={(text) => toast.info(text)}
+                onBusyChange={busyAi}
+              />
             ) : (
-              <UploadPanel eventId={eventId} sessions={sessions} onDone={handleImported} onCancel={() => setPanel("none")} />
+              <UploadPanel
+                eventId={eventId}
+                sessions={sessions}
+                onDone={handleImported}
+                onCancel={() => setPanel("none")}
+                onLateSuccess={() => refetchSessions(eventId)}
+                onLeftUnresolved={(text) => toast.info(text)}
+                onBusyChange={busyExcel}
+              />
             );
           })()}
         </Modal>
@@ -864,6 +1768,41 @@ export default function CueSheetPage() {
             live session an explicit choice: "Open console" is the only action
             that changes what displays show, and it asks the server to make the
             chosen session live before it navigates. */}
+        {cancelCueState && (
+          <CueCancelDialog
+            key={cancelCueState.token}
+            cueName={cancelCueState.row.name}
+            cueId={cancelCueState.row.id}
+            version={cancelCueState.row.version}
+            sessionId={cancelCueState.sessionId}
+            eventId={eventId}
+            onClose={() => setCancelCueState((cur) => (cur?.token === cancelCueState.token ? null : cur))}
+            onDone={() => {
+              // Only this dialog's own state is cleared; a newer dialog (and the reason typed in it) is left alone.
+              setCancelCueState((cur) => (cur?.token === cancelCueState.token ? null : cur));
+              toast.success(`“${cancelCueState.row.name}” cancelled`);
+              if (latestRequestedSessionId.current) void loadRows(latestRequestedSessionId.current);
+            }}
+          />
+        )}
+
+        {lifecycleDialog && (
+          <SessionLifecycleDialog
+            key={lifecycleDialog.token}
+            open
+            action={lifecycleDialog.action}
+            sessionId={lifecycleDialog.session.id}
+            sessionName={`${lifecycleDialog.session.dayLabel} • ${lifecycleDialog.session.sessionLabel}`}
+            eventId={eventId}
+            onClose={() => setLifecycleDialogState((cur) => (cur?.token === lifecycleDialog.token ? null : cur))}
+            onDone={(message) => {
+              setLifecycleDialogState((cur) => (cur?.token === lifecycleDialog.token ? null : cur));
+              toast.success(message);
+              void refetchSessions(eventId);
+            }}
+          />
+        )}
+
         <Modal open={importResult !== null} onClose={() => setImportResult(null)} title="Import complete" size="md">
           {importResult && (
             <ImportCompleteStep choices={importResult} onOpen={openConsole} onStay={() => setImportResult(null)} />
@@ -881,33 +1820,85 @@ export default function CueSheetPage() {
         <Modal
           open={panel === "create" && !!activeSessionId}
           onClose={requestClosePanel}
-          title="Add Item"
+          title="Add cue"
           size="lg"
           scrollBody={false}
         >
           {activeSessionId && (
             <ProgramForm
+              key={createPartitionId ?? "no-section"}
               sessionId={activeSessionId}
               sessionOptions={sessionOptions}
               partitionsBySession={partitionsBySession}
+              initial={createPartitionId ? { partitionId: createPartitionId } : undefined}
               eventId={eventId}
               auditoriums={auditoriums}
               onSaved={() => {
                 setItemFormDirty(false);
                 setPanel("none");
-                toast.success("Item added");
+                toast.success("Cue added");
                 loadRows(activeSessionId);
               }}
               onCancel={requestClosePanel}
               onDirtyChange={setItemFormDirty}
+              onProtectionChange={setItemFormProtection}
+              // Refresh only if that session is still the one shown; an
+              // answer can arrive after the operator switched sessions.
+              onServerChanged={(sid) => {
+                if (sid === latestRequestedSessionId.current) loadRows(sid);
+              }}
             />
           )}
         </Modal>
 
+        <TakeoverDialog
+          open={takeoverOpen}
+          holderLabel="Another operator"
+          busy={takeoverBusy}
+          onConfirm={async (reason) => {
+            setTakeoverBusy(true);
+            const ok = await claimControl(true, reason);
+            setTakeoverBusy(false);
+            setTakeoverOpen(false);
+            if (!ok) toast.error("Couldn't take control. Try again.");
+          }}
+          onCancel={() => setTakeoverOpen(false)}
+        />
+        {/* KF-019 Add section: a small form in the same modal as every other create flow. */}
+        <Modal open={sectionOpen} onClose={requestCloseSection} title="Add section" size="sm">
+          <SectionForm
+            destination={(() => {
+              const t = sessions.find((x) => x.id === sectionTarget);
+              return t ? `${t.dayLabel} • ${t.sessionLabel}` : "this session";
+            })()}
+            destinationIsLive={!!state.activeSessionId && state.activeSessionId === sectionTarget}
+            values={sectionValues}
+            onChange={(next) => {
+              sectionCtl.clearRejection();
+              setSectionValues(next);
+            }}
+            state={sectionState}
+            onSubmit={submitSection}
+            onCancel={requestCloseSection}
+            onCheck={() => void sectionCtl.check()}
+            onRetry={() => sectionCtl.retry()}
+            onStopTracking={() => sectionCtl.abandon()}
+          />
+        </Modal>
+        <ConfirmDialog
+          open={sectionDiscardOpen}
+          title="Discard this section?"
+          description="The name and start time you typed will be lost. Nothing has been added yet."
+          confirmLabel="Discard"
+          cancelLabel="Keep editing"
+          tone="danger"
+          onConfirm={discardSection}
+          onCancel={() => setSectionDiscardOpen(false)}
+        />
         <Modal
           open={typeof panel === "object" && "edit" in panel}
           onClose={requestClosePanel}
-          title="Edit Item"
+          title="Edit cue"
           size="lg"
           scrollBody={false}
         >
@@ -924,11 +1915,17 @@ export default function CueSheetPage() {
               onSaved={() => {
                 setItemFormDirty(false);
                 setPanel("none");
-                toast.success("Item updated");
+                toast.success("Cue saved");
                 loadRows(activeSessionId);
               }}
               onCancel={requestClosePanel}
               onDirtyChange={setItemFormDirty}
+              onProtectionChange={setItemFormProtection}
+              // Refresh only if that session is still the one shown; an
+              // answer can arrive after the operator switched sessions.
+              onServerChanged={(sid) => {
+                if (sid === latestRequestedSessionId.current) loadRows(sid);
+              }}
             />
           )}
         </Modal>
@@ -937,7 +1934,7 @@ export default function CueSheetPage() {
           <div>
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-baseline gap-2.5 min-w-0 flex-wrap">
-                <h2 className="text-console-md text-primary">Items</h2>
+                <h2 className="text-console-md text-primary">Cue sheet</h2>
                 {/* Session-level "this is the one actually on air right
                     now" fact — the same canonical component Console uses
                     for the identical semantic (show-state, audience-
@@ -946,8 +1943,10 @@ export default function CueSheetPage() {
                     one per row: row-level position is carried by CURRENT/
                     NEXT/ON DECK labels below instead, so this doesn't
                     duplicate that fact, just frames the whole list. */}
-                {isViewingLiveSession && liveCurrentOrder !== null && (
-                  <OperationalStatus kind="live" label="Live now" />
+                {isViewingLiveSession && activeLifecycle === "live" && <OperationalStatus kind="live" label="Live now" />}
+                {isViewingLiveSession && activeLifecycle === "on-hold" && <OperationalStatus kind="hold" label="On hold" />}
+                {isViewingLiveSession && activeLifecycle === "finished" && (
+                  <span className="text-console-meta text-muted">Session finished</span>
                 )}
                 {rows && rows.length > 0 && (
                   <span className="tnum text-console-meta text-muted-2">
@@ -960,8 +1959,26 @@ export default function CueSheetPage() {
                     {missingDurationCount} missing duration
                   </span>
                 )}
+                {activeSessionId && ((rows && rows.length > 0) || scheduleChecks.status === "error") && (
+                  <ScheduleChecksSummary
+                    status={scheduleChecks.status}
+                    result={scheduleChecks.result}
+                    refreshFailed={scheduleChecks.refreshFailed}
+                    disclosure={scheduleDisclosure}
+                  />
+                )}
               </div>
-              <div className="flex items-center gap-2 flex-1 sm:flex-none justify-end">
+              <div className="flex flex-wrap items-center gap-2 flex-1 sm:flex-none justify-end">
+                {!searching && collapsibleKeys.length > 1 && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="whitespace-nowrap shrink-0"
+                    onClick={() => updateCollapsed(collapsibleKeys.every((k) => collapsed.has(k)) ? expandAll() : collapseAll(collapsibleKeys))}
+                  >
+                    {collapsibleKeys.every((k) => collapsed.has(k)) ? "Expand sections" : "Collapse sections"}
+                  </Button>
+                )}
                 {filteredRows && filteredRows.length > 0 && (
                   <Button
                     variant="ghost"
@@ -982,13 +1999,82 @@ export default function CueSheetPage() {
                       setSearch(e.target.value);
                       setSelected(new Set());
                     }}
-                    placeholder="Search…"
-                    aria-label="Search items or presenters"
-                    className="min-w-0 flex-1 sm:flex-none sm:w-60"
+                    onKeyDown={(e) => {
+                      // Escape clears an active search (and stops there: it must not also clear the selection).
+                      if (e.key === "Escape" && search !== "") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setSearch("");
+                        setSelected(new Set());
+                      }
+                    }}
+                    placeholder="Search cues, notes, presenters"
+                    aria-label="Search cues, notes and presenters"
+                    aria-describedby={searching ? "cue-search-scope" : undefined}
+                    title={SEARCH_SCOPE_TEXT}
+                    className="min-w-[min(100%,12rem)] flex-1 sm:flex-none sm:w-60"
                   />
                 )}
               </div>
             </div>
+
+            {/* An uncertain bulk change stays visible even when the bulk panel is closed. */}
+            {!(panel === "none" && selected.size > 0 && bulkEditOpen) && (
+              <div className="mt-3 empty:hidden">
+                <BulkRecoveryBanner
+                  recovery={{ phase: bulkState.phase, message: bulkState.message, sentIds: bulkState.op?.sentIds ?? [], rowsLoadedAt, checks: bulkState.reloadChecks, onRetry: bulk.retryReload }}
+                  outcome={null}
+                />
+              </div>
+            )}
+
+            {rows && rows.length > 0 && (
+              <div className="mt-3 flex flex-col gap-1" data-filter-bar>
+                <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter cues">
+                  {FILTER_ORDER.map((k) => (
+                    <button key={k} type="button" aria-pressed={filters.includes(k)} onClick={() => { setFilters((f) => toggleFilter(f, k)); setSelected(new Set()); }} className={cn("min-h-9 [@media(pointer:coarse)]:min-h-11 rounded-full border px-3 text-console-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent", filters.includes(k) ? "border-accent bg-accent/15 text-primary" : "border-line-soft text-muted hover:text-primary")}>
+                      {FILTER_DEFS[k].label}{filters.includes(k) && afterChips ? ` (${afterChips.removedBy[k]} hidden)` : ""}
+                    </button>
+                  ))}
+                  {filters.length > 0 && <button type="button" onClick={() => { setFilters([]); setSelected(new Set()); }} className="min-h-9 [@media(pointer:coarse)]:min-h-11 px-2 text-console-sm text-muted underline cursor-pointer">Clear filters</button>}
+                </div>
+                {filters.length > 0 && <p role="status" className="text-console-meta text-muted-2">{filterSummary(afterChips?.kept.length ?? 0, afterHide?.kept.length ?? 0, filters)} Cues on air are always shown.</p>}
+                {afterHide && afterHide.hiddenCount > 0 && (
+                  <p className="text-console-meta text-muted-2" data-hidden-banner>
+                    {afterHide.hiddenCount} cue{afterHide.hiddenCount === 1 ? "" : "s"} hidden by you. {HIDE_SENTENCE}{" "}
+                    <button type="button" className="underline cursor-pointer" onClick={() => saveHidden(new Set())}>Show all</button>
+                  </p>
+                )}
+              </div>
+            )}
+
+            {searching && rows && rows.length > 0 && (
+              <SearchScope
+                summary={searchSummary}
+                scopeId="cue-search-scope"
+                onRemoveTerm={(t) => {
+                  setSearch((prev) => removeTerm(prev, t));
+                  setSelected(new Set());
+                }}
+                onClear={() => {
+                  setSearch("");
+                  setSelected(new Set());
+                }}
+              />
+            )}
+
+            {activeSessionId && ((rows && rows.length > 0) || scheduleChecks.status === "error") && (
+              <ScheduleChecksPanel
+                status={scheduleChecks.status}
+                result={scheduleChecks.result}
+                refreshFailed={scheduleChecks.refreshFailed}
+                onRetry={() => loadRows(activeSessionId)}
+                cueName={(id) => rows?.find((r) => r.id === id)?.name.trim() || "Untitled cue"}
+                sectionLabel={(pid) => (pid ? (partitionLabels.get(pid) ?? "Section") : "No section")}
+                onShowCue={showScheduleCue}
+                disclosure={scheduleDisclosure}
+              />
+            )}
 
             {/* Column header. The old list had none, so the three right-hand
                 numeric columns were unlabelled and you had to infer which
@@ -1003,21 +2089,34 @@ export default function CueSheetPage() {
                 "grid": this doesn't implement roving-tabindex/arrow-key
                 cell navigation, so claiming "grid" semantics would promise
                 a keyboard model that isn't actually there. */}
+            <p className="sr-only" role="status" aria-live="polite" data-move-note>{moveNote}</p>
+            {liveCueId && (
+              <div className="mt-3 flex flex-wrap items-center gap-2" data-follow-bar>
+                <Button variant="secondary" size="sm" onClick={() => applyFollow("returnToLive")}>Return to live cue</Button>
+                <Button variant={follow.auto ? "primary" : "ghost"} size="sm" aria-pressed={follow.auto} onClick={() => applyFollow("toggle")}>{followLabel(follow)}</Button>
+              </div>
+            )}
             <div
               role="table"
+              // F01: query container for the rows. Its width is compared in rem, which follows the reader's text size, so rows
+              // stack (controls above, cue name full width below) only when text is large for the width — e.g. 320px at 200%
+              // text — and keep the dense one-line grid at ordinary sizes.
+              className="@container"
+              style={colsStyle}
               aria-label={`${activeSession?.dayLabel ?? ""} ${activeSession?.sessionLabel ?? ""} cue sheet`.trim()}
             >
               {filteredRows && filteredRows.length > 0 && (
                 <div
                   role="row"
-                  className="mt-4 grid grid-cols-[1.25rem_1rem_1fr_6rem] sm:grid-cols-[1.25rem_1rem_2rem_1fr_5rem_3.25rem_6rem] items-center gap-2 sm:gap-3 px-3 pb-2 border-b border-line"
+                  className="mt-4 grid grid-cols-[1.25rem_1rem_minmax(0,1fr)_auto] sm:[grid-template-columns:var(--plan-cols)] items-center gap-2 sm:gap-3 px-3 pb-2 border-b border-line"
                 >
                   <span role="columnheader" aria-label="Reorder" />
                   <span role="columnheader" aria-label="Select" />
                   <span role="columnheader" className="hidden sm:block text-console-label text-muted-2 text-right">#</span>
                   <span role="columnheader" className="text-console-label text-muted-2">Item</span>
-                  <span role="columnheader" className="hidden sm:block text-console-label text-muted-2 text-right">Start</span>
-                  <span role="columnheader" className="hidden sm:block text-console-label text-muted-2 text-right">Dur</span>
+                  {cols.shown.map((c) => (
+                    <span key={c.column.id} role="columnheader" className={cn("hidden sm:block text-console-label text-muted-2 truncate", c.def.align === "right" ? "text-right" : "text-left", c.column.pinned && "sm:sticky sm:z-10 bg-background")} style={c.column.pinned ? { left: colsUi.pins.get(c.column.id) } : undefined}>{c.def.label}</span>
+                  ))}
                   <span role="columnheader" aria-label="Actions" />
                 </div>
               )}
@@ -1040,7 +2139,22 @@ export default function CueSheetPage() {
                 </div>
               )}
 
-              {!loadingRows && rows === null && (
+              {!loadingRows && rows === null && scheduleChecks.status === "error" && (
+                // The viewed session's cue list failed to load. That is not
+                // "no session selected" and not "empty": say so, and offer a
+                // read-only retry for this session only.
+                <EmptyState
+                  title="Couldn't load this session's cues"
+                  body="The cue list didn't load, so nothing here is missing or empty as far as we know. Try again."
+                  action={
+                    <Button variant="secondary" size="sm" onClick={() => loadRows(activeSessionId)}>
+                      Try again
+                    </Button>
+                  }
+                />
+              )}
+
+              {!loadingRows && rows === null && scheduleChecks.status !== "error" && (
                 // Two different nothings. With zero sessions there is
                 // nothing above to pick, so telling someone to pick one is
                 // a dead end — offer the action that actually unblocks them.
@@ -1069,16 +2183,22 @@ export default function CueSheetPage() {
                 )
               )}
 
-              {!loadingRows && rows?.length === 0 && (
+              {!loadingRows && rows?.length === 0 && activeSections.length === 0 && (
                 <EmptyState
                   title="This session is empty"
-                  body="Add items one at a time, or import an existing rundown from Excel."
+                  body="Add cues one at a time, or import an existing rundown from Excel."
                   action={
                     <div className="flex items-center gap-2">
-                      <Button variant="primary" size="sm" onClick={() => setPanel("create")}>
+                      <Button variant="primary" size="sm" onClick={() => openAddCue(null)}>
                         <Plus className="h-4 w-4" strokeWidth={2} />
-                        Add item
+                        Add cue
                       </Button>
+                      {canEdit && (
+                        <Button variant="secondary" size="sm" onClick={openAddSection}>
+                          <FolderPlus className="h-4 w-4" strokeWidth={2} />
+                          Add section
+                        </Button>
+                      )}
                       <Button variant="secondary" size="sm" onClick={() => setPanel("upload")}>
                         <Upload className="h-4 w-4" strokeWidth={2} />
                         Import Excel
@@ -1090,11 +2210,11 @@ export default function CueSheetPage() {
 
               {!loadingRows && rows && rows.length > 0 && filteredRows?.length === 0 && (
                 <EmptyState
-                  title={`Nothing matches “${search}”`}
-                  body="Search covers item names and presenters."
+                  title={search.trim() ? `Nothing matches “${search}”` : filters.length > 0 ? "No cues match these filters" : "Every cue is hidden"}
+                  body={search.trim() ? SEARCH_SCOPE_TEXT : "Nothing is deleted. Clear the filters or show hidden cues to see them again."}
                   action={
-                    <Button variant="secondary" size="sm" onClick={() => setSearch("")}>
-                      Clear search
+                    <Button variant="secondary" size="sm" onClick={() => { setSearch(""); setFilters([]); if (hiddenIds.size > 0) saveHidden(new Set()); }}>
+                      {search.trim() ? "Clear search" : "Show everything"}
                     </Button>
                   }
                 />
@@ -1104,6 +2224,20 @@ export default function CueSheetPage() {
                   aren't real neighbors, so grouping/dragging is meaningless
                   here, same reasoning the old arrow-based reorder already
                   used to hide its controls during a search. */}
+              {pinnedLive && (
+                <div data-pinned-live-row className="mb-2 rounded-lg border border-status-green/50 p-1">
+                  <p className="px-2 pt-1 text-xs font-medium text-status-green">On air now. This cue does not match your search.</p>
+                  <ProgramRowView
+                    row={pinnedLive}
+                    selected={false}
+                    selectable={false}
+                    livePosition="current"
+                    onToggleSelect={() => {}}
+                    onEdit={() => setPanel({ edit: pinnedLive })}
+                    onDelete={() => deleteRowKeepingFocus(pinnedLive)}
+                  />
+                </div>
+              )}
               {search.trim() &&
                 filteredRows?.map((row) => {
                   const isSelected = selected.has(row.id);
@@ -1112,17 +2246,49 @@ export default function CueSheetPage() {
                       key={row.id}
                       row={row}
                       selected={isSelected}
+                      match={matches?.[row.id]}
                       livePosition={livePositionFor(row.sort_order, liveCurrentOrder)}
                       onToggleSelect={(checked, shiftKey) => toggleSelected(row.id, checked, shiftKey)}
                       onEdit={() => setPanel({ edit: row })}
-                      onDelete={() => scheduleDelete([row])}
+                      onDelete={() => deleteRowKeepingFocus(row)}
                     />
                   );
                 })}
 
               {!search.trim() &&
-                partitionGroups.map((group, groupIndex) => (
-                  <div key={group.partitionId ?? `unpartitioned-${groupIndex}`} role="rowgroup">
+                displayItems.map((item) => {
+                  if (item.kind === "empty") {
+                    // An empty section: nothing to collapse or drag, and the live cue is untouched.
+                    const sec = item.section;
+                    return (
+                      <div key={sec.id} role="rowgroup" data-section-id={sec.id}>
+                        <div className="sticky top-[var(--plan-bar-h,3.5rem)] z-10 flex items-center gap-2.5 bg-background/95 backdrop-blur-sm px-3 py-2 mt-6 first:mt-0 border-b border-line">
+                          <h3 tabIndex={-1} data-section-heading={sec.id} className="text-console-label text-muted truncate rounded-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+                            {sec.label}
+                          </h3>
+                          <span className="tnum text-console-label text-muted-2 shrink-0">0</span>
+                          <span aria-hidden="true" className="flex-1 h-px bg-line-soft" />
+                          <PartitionStartTimeEditor eventId={eventId} partition={activeSections.find((p) => p.id === sec.id) ?? null} onSaved={() => activeSessionId && loadRows(activeSessionId)} />
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3 px-3 py-4 text-console-sm text-muted-2">
+                          <span>No cues in this section yet.</span>
+                          {canEdit && (
+                            <Button variant="secondary" size="sm" onClick={() => openAddCue(sec.id)} aria-label={`Add cue to section ${sec.label}`}>
+                              <Plus className="h-4 w-4" strokeWidth={2} />
+                              Add cue
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
+                  const group = item.group;
+                  const groupIndex = item.populatedIndex;
+                  const key = sectionKey(group.partitionId);
+                  const bodyId = `section-body-${key}`;
+                  const view = sectionView(group.rows, !!group.label && collapsed.has(key), isLiveRow);
+                  return (
+                  <div key={group.partitionId ?? `unpartitioned-${groupIndex}`} role="rowgroup" data-section-id={group.partitionId ?? undefined}>
                     {group.label && (
                       // Sticky so you always know which section you're
                       // inside while scrolling a forty-row run — the old
@@ -1131,21 +2297,41 @@ export default function CueSheetPage() {
                       // matches the sticky command row's own fixed h-14
                       // exactly — reliable now that that row can no longer
                       // wrap to a second line (see its own comment).
-                      <div className="sticky top-14 z-10 flex items-center gap-2.5 bg-background/95 backdrop-blur-sm px-3 py-2 mt-6 first:mt-0 border-b border-line">
-                        <h3 className="text-console-label text-muted truncate">{group.label}</h3>
-                        <span className="tnum text-console-label text-muted-2 shrink-0">
-                          {group.rows.length}
+                      <div className="sticky top-[var(--plan-bar-h,3.5rem)] z-10 flex items-center gap-2.5 bg-background/95 backdrop-blur-sm px-3 py-2 mt-6 first:mt-0 border-b border-line">
+                        {/* KF-078: a real disclosure button. It names the section and what it hides,
+                            and expanded/collapsed is exposed to assistive tech, not just drawn. */}
+                        <button
+                          type="button"
+                          aria-expanded={!view.collapsed}
+                          aria-controls={bodyId}
+                          aria-label={`${view.collapsed ? "Expand" : "Collapse"} section ${group.label}${view.collapsed ? `, ${hiddenSummary(view)}` : ""}`}
+                          onClick={() => updateCollapsed(toggled(collapsedRef.current, key))}
+                          className="grid h-8 w-8 shrink-0 place-items-center rounded-control text-muted-2 cursor-pointer hover:bg-raised hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        >
+                          {view.collapsed ? <ChevronRight className="h-4 w-4" strokeWidth={2} aria-hidden="true" /> : <ChevronDown className="h-4 w-4" strokeWidth={2} aria-hidden="true" />}
+                        </button>
+                        <h3 tabIndex={-1} data-section-heading={group.partitionId ?? undefined} className="text-console-label text-muted truncate rounded-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">{group.label}</h3>
+                        <span className="tnum text-console-label text-muted-2 shrink-0" title="Cues in this section and their planned length">
+                          {sectionRollup(group.rows).label}
                         </span>
+                        {view.collapsed && <span className="text-console-meta text-muted-2 shrink-0">{hiddenSummary(view)}</span>}
                         <span aria-hidden="true" className="flex-1 h-px bg-line-soft" />
+                        {group.partitionId && canEdit && (
+                          <Button variant="ghost" size="sm" aria-label={`Copy section ${group.label} to another show`} onClick={() => setCopyReq({ sectionId: group.partitionId!, label: `section “${group.label}”` })}>
+                            <Copy className="h-4 w-4" strokeWidth={2} />
+                            <span className="hidden sm:inline">Copy section</span>
+                          </Button>
+                        )}
                         {group.partitionId && (
                           <PartitionStartTimeEditor
                             eventId={eventId}
-                            partition={activeSession?.partitions.find((p) => p.id === group.partitionId) ?? null}
+                            partition={activeSections.find((p) => p.id === group.partitionId) ?? null}
                             onSaved={() => activeSessionId && loadRows(activeSessionId)}
                           />
                         )}
                       </div>
                     )}
+                    <div id={bodyId}>
                     <DndContext
                       sensors={sensors}
                       collisionDetection={closestCenter}
@@ -1155,7 +2341,9 @@ export default function CueSheetPage() {
                       onDragCancel={() => setActiveDragId(null)}
                     >
                       <SortableContext items={group.rows.map((r) => r.id)} strategy={verticalListSortingStrategy}>
-                        {group.rows.map((row) => {
+                        {group.rows.map((row, rowIndex) => {
+                          // Collapsed: only live cues are drawn (the data is untouched).
+                          if (view.collapsed && !isLiveRow(row)) return null;
                           const isSelected = selected.has(row.id);
                           return (
                           <SortableProgramRow
@@ -1166,14 +2354,26 @@ export default function CueSheetPage() {
                             livePosition={livePositionFor(row.sort_order, liveCurrentOrder)}
                             onToggleSelect={(checked, shiftKey) => toggleSelected(row.id, checked, shiftKey)}
                             onEdit={() => setPanel({ edit: row })}
-                            onDelete={() => scheduleDelete([row])}
+                            onDelete={() => deleteRowKeepingFocus(row)}
+                            onMoveUp={
+                              canEdit && rowIndex > 0
+                                ? () => persistMove(group, groupIndex, partitionGroups, rowIndex, rowIndex - 1)
+                                : undefined
+                            }
+                            onMoveDown={
+                              canEdit && rowIndex < group.rows.length - 1
+                                ? () => persistMove(group, groupIndex, partitionGroups, rowIndex, rowIndex + 1)
+                                : undefined
+                            }
                           />
                           );
                         })}
                       </SortableContext>
                     </DndContext>
+                    </div>
                   </div>
-                ))}
+                  );
+                })}
             </div>
             </div>
           </div>
@@ -1188,11 +2388,26 @@ export default function CueSheetPage() {
           {bulkEditOpen && (
             <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-max max-w-[calc(100vw-2rem)] rounded-panel bg-card border border-line p-3 shadow-float motion-safe:animate-rise">
               <BulkEditPanel
-                partitions={activeSession?.partitions ?? []}
-                applying={bulkApplying}
-                onApplyField={handleBulkFieldEdit}
-                onApplyPartition={handleBulkMoveToPartition}
-                onCancel={() => setBulkEditOpen(false)}
+                partitions={activeSections}
+                applying={bulkState.phase === "applying"}
+                recovery={{
+                  phase: bulkState.phase,
+                  message: bulkState.message,
+                  sentIds: bulkState.op?.sentIds ?? [],
+                  rowsLoadedAt,
+                  checks: bulkState.reloadChecks,
+                  onRetry: bulk.retryReload,
+                }}
+                rows={rows ?? []}
+                selectedIds={selected}
+                visibleIds={visibleIds}
+                liveIds={liveIds}
+                locked={lockedByOthers}
+                onApply={handleBulkApply}
+                onCancel={() => {
+                  bulk.cancel();
+                  setBulkEditOpen(false);
+                }}
               />
             </div>
           )}
@@ -1212,6 +2427,10 @@ export default function CueSheetPage() {
             Edit fields
           </ActionBarButton>
           <ActionBarSeparator />
+          <ActionBarButton onClick={() => setCopyReq({ cueIds: (filteredRows ?? []).filter((r) => selected.has(r.id)).map((r) => r.id), label: `${selected.size} selected cue${selected.size === 1 ? "" : "s"}` })}>
+            Copy to…
+          </ActionBarButton>
+          <ActionBarSeparator />
           <ActionBarButton
             tone="danger"
             onClick={() => {
@@ -1220,7 +2439,7 @@ export default function CueSheetPage() {
               // (docs/DESIGN.md) — a handful of items still gets the same
               // Undo-toast-only guardrail a single delete does; only a
               // genuinely large bulk action earns the extra confirm step.
-              if (toDelete.length > BULK_DELETE_CONFIRM_THRESHOLD) {
+              if (toDelete.length > BULK_DELETE_CONFIRM_THRESHOLD || liveCueAmong(toDelete, liveRisk)) {
                 deleteConfirm.request(toDelete);
               } else {
                 scheduleDelete(toDelete);
@@ -1234,12 +2453,72 @@ export default function CueSheetPage() {
 
       <ConfirmDialog
         open={deleteConfirm.isOpen}
-        title={`Delete ${deleteConfirm.pending?.length ?? 0} items?`}
-        description="You'll get a few seconds to undo it after."
+        title={pendingLiveCue ? liveDeleteWarning(pendingLiveCue.name, activeLifecycle === "on-hold", (deleteConfirm.pending?.length ?? 1) - 1).title : `Delete ${deleteConfirm.pending?.length ?? 0} items?`}
+        description={pendingLiveCue ? liveDeleteWarning(pendingLiveCue.name, activeLifecycle === "on-hold", (deleteConfirm.pending?.length ?? 1) - 1).description : `${depNote ? `${depNote} ` : ""}You'll get a few seconds to undo it after, and deleted cues can be restored from Deleted cues.`}
         confirmLabel="Delete"
         tone="danger"
         onConfirm={handleDeleteConfirmed}
-        onCancel={deleteConfirm.cancel}
+        onCancel={() => { setDepNote(null); deleteConfirm.cancel(); }}
+      />
+
+      {shortcutsOpen && (
+        <Modal open onClose={() => setShortcutsOpen(false)} title="Keyboard shortcuts" size="md">
+          <ul className="flex flex-col gap-2" data-shortcut-help>
+            {PLAN_SHORTCUTS.map((x) => (
+              <li key={x.keys} className="flex flex-col sm:flex-row sm:gap-4"><kbd className="font-mono text-console-sm text-primary sm:w-48 shrink-0">{x.keys}</kbd><span className="text-console-sm text-muted">{x.does}</span></li>
+            ))}
+          </ul>
+          <p className="mt-3 text-console-meta text-muted-2">No shortcut fires a live command. Every action here is also a button or menu item.</p>
+        </Modal>
+      )}
+      <TemplatesDialog eventId={eventId} open={templatesOpen} onClose={() => setTemplatesOpen(false)} sessionId={activeSessionId} sessionLabel={activeSession ? `${activeSession.dayLabel} ${activeSession.sessionLabel}` : "this show"} onChanged={(id) => { refetchSessions(eventId); if (id) setSelectedSessionId(id); else if (activeSessionId) void loadRows(activeSessionId); }} />
+      <TimingDialog
+        eventId={eventId}
+        open={timingOpen}
+        onClose={() => setTimingOpen(false)}
+        rows={(rows ?? []).map((r) => ({ id: r.id, name: r.name, duration: r.duration, status: r.status, start_time: r.start_time, end_time: r.end_time, type: r.type }))}
+        live={(() => {
+          if (!activeSession || !timingOpen) return { kind: "unavailable" as const, text: "No show is open." };
+          const p = computeRundownProjection(activeSession, state, new Date(timingAt), clock.timezone);
+          return p.finish.kind === "unavailable" ? { kind: "unavailable" as const, text: p.finish.reason === "finished" ? "The show has finished." : p.finish.reason === "replaying-earlier-item" ? "Replaying an earlier cue, so no prediction is made." : "Not started and no start times to plan from." } : { kind: p.finish.kind, text: `${formatClockTime(p.finish.at, { tz: clock.timezone, format: clock.timeFormat })}${p.currentDriftMinutes ? ` (drift ${p.currentDriftMinutes > 0 ? "+" : ""}${p.currentDriftMinutes} min)` : ""}` };
+        })()}
+      />
+      <NotifyDialog eventId={eventId} cueIds={notifyReq?.cueIds ?? null} label={notifyReq?.label ?? ""} sessions={sessions} onClose={() => setNotifyReq(null)} />
+      <CopyDialog
+        eventId={eventId}
+        request={copyReq}
+        shows={sessionOptions}
+        defaultShowId={sessionOptions.find((o) => o.id !== activeSessionId)?.id ?? activeSessionId}
+        onClose={() => setCopyReq(null)}
+        onCopied={(showId) => { setSelected(new Set()); refetchSessions(eventId); if (showId === activeSessionId && activeSessionId) void loadRows(activeSessionId); }}
+      />
+      <EventSearchDialog
+        eventId={eventId}
+        open={eventSearchOpen}
+        onClose={() => setEventSearchOpen(false)}
+        canSeeDeleted={canEdit}
+        onOpenDeleted={() => setDeletedOpen(true)}
+        onOpenCue={(sessionId, cueId) => {
+          if (sessionId === activeSessionId) { const o = showScheduleCue(cueId); if (o === "missing") toast.error("That cue isn't in this list any more."); return; }
+          revealAfterSwitch.current = cueId;
+          setSelectedSessionId(sessionId);
+        }}
+      />
+      <DeletedCuesDialog eventId={eventId} open={deletedOpen} onClose={() => setDeletedOpen(false)} onRestored={() => { if (activeSessionId) void loadRows(activeSessionId); }} />
+      <ViewOptionsDialog open={viewOptionsOpen} onClose={() => setViewOptionsOpen(false)} prefs={planView.prefs} source={planView.source} accountEnabled={planView.accountEnabled} hiddenEmpty={cols.hiddenEmpty} update={planView.update} reset={planView.reset} saveAsDefault={planView.saveAsDefault} />
+      {lockTarget && <LockDialog cueName={lockTarget.name} onClose={() => setLockTarget(null)} onLock={(reason, minutes) => rowLocks.lock(lockTarget.id, reason, minutes)} />}
+
+      <ConfirmDialog
+        open={moveConfirm.isOpen}
+        title={moveConfirm.pending ? liveMoveWarning(moveConfirm.pending.effect).title : ""}
+        description={moveConfirm.pending ? liveMoveWarning(moveConfirm.pending.effect).description : ""}
+        confirmLabel="Move"
+        onConfirm={() => {
+          const run = moveConfirm.pending?.run;
+          moveConfirm.cancel();
+          void run?.();
+        }}
+        onCancel={moveConfirm.cancel}
       />
 
       <ConfirmDialog
@@ -1265,13 +2544,21 @@ export default function CueSheetPage() {
       <ConfirmDialog
         open={confirmDiscardOpen}
         title="Discard unsaved changes?"
-        description="You've entered details on this item that haven't been saved yet. Closing now will discard them."
+        description={
+          itemFormProtection === "pending" || itemFormProtection === "unknown"
+            ? "A save you started may still finish on the server. Closing only discards this form; it doesn't cancel that request. Check the cue sheet afterwards."
+            : "You've entered details on this item that haven't been saved yet. Closing now will discard them."
+        }
         confirmLabel="Discard"
         tone="danger"
         onConfirm={confirmDiscardAndClose}
         onCancel={() => setConfirmDiscardOpen(false)}
       />
     </main>
+    </PlanColsContext.Provider>
+    </RowLocksContext.Provider>
+    </RowActionsContext.Provider>
+    </MutationScope>
   );
 }
 
@@ -1280,9 +2567,15 @@ interface ProgramRowViewProps {
   selected: boolean;
   /** CURRENT/NEXT/ON-DECK, or null when this session isn't the live one or nothing is live yet. */
   livePosition?: LivePosition;
+  /** False for the pinned live row: it is not part of the filtered result set, so bulk actions must not include it. */
+  selectable?: boolean;
+  /** Why this cue matched the active search (KF-075). */
+  match?: import("@/lib/cue-search").CueMatch;
   onToggleSelect: (checked: boolean, shiftKey: boolean) => void;
   onEdit: () => void;
   onDelete: () => void;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
   dragHandle?: React.ReactNode;
   style?: React.CSSProperties;
   className?: string;
@@ -1295,16 +2588,25 @@ interface ProgramRowViewProps {
 function ProgramRowView({
   row,
   selected,
+  match,
   livePosition = null,
   onToggleSelect,
   onEdit,
   onDelete,
+  onMoveUp,
+  onMoveDown,
   dragHandle,
+  selectable = true,
   style,
   className,
   setNodeRef,
 }: ProgramRowViewProps) {
   const shiftKeyRef = useRef(false);
+  const rowActions = useContext(RowActionsContext);
+  const locksUi = useContext(RowLocksContext);
+  const colsUi = useContext(PlanColsContext) ?? DEFAULT_COLS_UI;
+  const isOwnerRole = useIsOwner();
+  const lock = locksUi?.locks.get(row.id);
   const colorTone = colorTagTone(row.color_tag);
   const isCurrent = livePosition === "current";
   const detail = hasProductionDetail(row);
@@ -1312,6 +2614,10 @@ function ProgramRowView({
   return (
     <div
       ref={setNodeRef}
+      data-row-id={row.id}
+      // KF-004: focusable by script only, so "Show cue" can move focus here;
+      // scroll-mt clears the sticky command row and section header.
+      tabIndex={-1}
       role="row"
       aria-label={`${row.name}${isCurrent ? " (current)" : livePosition === "next" ? " (next)" : livePosition === "on-deck" ? " (on deck)" : ""}`}
       style={style}
@@ -1326,8 +2632,9 @@ function ProgramRowView({
         // leave ~80px for the title, so they collapse out of the grid
         // (display:none removes them as grid items, hence the different
         // column count) and the time reappears on the meta line instead.
-        "group grid min-h-11 items-center gap-2 sm:gap-3 px-3 py-2 border-b border-line-soft",
-        "grid-cols-[1.25rem_1rem_1fr_6rem] sm:grid-cols-[1.25rem_1rem_2rem_1fr_5rem_3.25rem_6rem]",
+        "group grid items-center gap-2 sm:gap-3 px-3 border-b border-line-soft scroll-mt-28 focus:outline-none",
+        "grid-cols-[1.25rem_1rem_minmax(0,1fr)_auto] sm:[grid-template-columns:var(--plan-cols)] @max-[17rem]:gap-y-1 @max-[17rem]:py-2",
+        DENSITY_ROW[colsUi.density],
         "transition-colors duration-[110ms] ease-out",
         // Selection is a full tinted fill, not a coloured left border —
         // both competitors fill the row, and a 2px accent rail on every
@@ -1341,28 +2648,34 @@ function ProgramRowView({
         className
       )}
     >
-      {dragHandle}
-      <Checkbox
-        checked={selected}
-        hideLabel
-        label={`Select ${row.name}`}
-        className="shrink-0"
-        // Letting the native toggle run and reading it back in onChange
-        // (rather than preventDefault-ing the click and computing the next
-        // state ourselves) avoids a real React quirk: calling
-        // preventDefault() in a checkbox's onClick can leave React's
-        // internal DOM-value tracker believing `checked` was already
-        // applied when the actual DOM node never flipped, so the box
-        // silently stays visually unchecked despite the right state
-        // reaching React. onClick here only captures shiftKey (onChange
-        // events don't carry modifier keys) into a ref for onChange to read.
-        onClick={(e) => {
-          shiftKeyRef.current = e.shiftKey;
-        }}
-        onChange={(checked) => {
-          onToggleSelect(checked, shiftKeyRef.current);
-        }}
-      />
+      {/* The grid always has a handle column. Search results are a flat list with no handle, so an empty cell keeps every other cell in its own column (without it the title fell into the 2rem column and was invisible). */}
+      {dragHandle ?? <span aria-hidden="true" />}
+      {selectable ? (
+        <Checkbox
+          checked={selected}
+          hideLabel
+          label={`Select ${row.name}`}
+          // Touch: 24×40 hit area (WCAG 2.5.8 size) extended right into the gap and vertically inside the row only, so it never overlaps the drag handle's own spill on the left.
+          className="relative shrink-0 [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:left-0 [@media(pointer:coarse)]:after:-right-2 [@media(pointer:coarse)]:after:-inset-y-3 [@media(pointer:coarse)]:after:content-['']"
+          // Letting the native toggle run and reading it back in onChange
+          // (rather than preventDefault-ing the click and computing the next
+          // state ourselves) avoids a real React quirk: calling
+          // preventDefault() in a checkbox's onClick can leave React's
+          // internal DOM-value tracker believing `checked` was already
+          // applied when the actual DOM node never flipped, so the box
+          // silently stays visually unchecked despite the right state
+          // reaching React. onClick here only captures shiftKey (onChange
+          // events don't carry modifier keys) into a ref for onChange to read.
+          onClick={(e) => {
+            shiftKeyRef.current = e.shiftKey;
+          }}
+          onChange={(checked) => {
+            onToggleSelect(checked, shiftKeyRef.current);
+          }}
+        />
+      ) : (
+        <span aria-hidden="true" />
+      )}
 
       <span role="cell" className="relative tnum hidden sm:block text-console-meta text-muted-2 text-right">
         {row.sort_order}
@@ -1381,7 +2694,7 @@ function ProgramRowView({
         )}
       </span>
 
-      <div role="cell" aria-label="Item" className="min-w-0">
+      <div role="cell" aria-label="Item" className="min-w-0 @max-[17rem]:col-span-full @max-[17rem]:row-start-2">
         <div className="flex items-center gap-2 min-w-0">
           {/* Colour tag as a dot beside the title rather than a chip on its
               own line — at this density a chip per row doubles the row
@@ -1415,19 +2728,39 @@ function ProgramRowView({
               Console's own rundown escalates its live row. Not just color:
               a colorblind operator or anyone on the stage-orange/red
               variants above still gets a real weight difference. */}
-          <p className={cn("text-console-row truncate", isCurrent ? "text-primary font-semibold" : "text-primary font-medium")}>
-            {row.name}
-          </p>
+          {/* F05: the title is the edit affordance (a real button, not
+              hover-only) and wraps to two lines on phones instead of
+              ellipsizing similar names into each other. Desktop keeps one
+              dense line; the full name is the button's accessible name. */}
+          <button
+            type="button"
+            onClick={onEdit}
+            title={row.name}
+            className={cn(
+              "relative min-w-0 text-left text-console-row cursor-pointer rounded-control [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:inset-x-0 [@media(pointer:coarse)]:after:-inset-y-3 [@media(pointer:coarse)]:after:content-[''] hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+              isCurrent ? "text-primary font-semibold" : "text-primary font-medium"
+            )}
+          >
+            {/* The clamp lives on this span: overflow:hidden on the button would clip its touch hit-area extension (::after). */}
+            <span className="block line-clamp-2 [overflow-wrap:anywhere] sm:line-clamp-1 sm:truncate">{row.name}</span>
+          </button>
           {/* CURRENT/NEXT/ON DECK — the exact words and the exact color
               pairing (status-green / status-blue / muted-2) Console's
               RunPosition and ProgramList already established, reused
               verbatim rather than inventing a second vocabulary for the
               planning view. Only one is ever true per row. */}
-          {isCurrent && <span className="text-console-label text-status-green shrink-0 uppercase">Current</span>}
-          {livePosition === "next" && <span className="text-console-label text-status-blue shrink-0 uppercase">Next</span>}
-          {livePosition === "on-deck" && <span className="text-console-label text-muted-2 shrink-0 uppercase">On deck</span>}
+          {isCurrent && <span className="hidden sm:inline text-console-label text-status-green shrink-0 uppercase">Current</span>}
+          {livePosition === "next" && <span className="hidden sm:inline text-console-label text-status-blue shrink-0 uppercase">Next</span>}
+          {livePosition === "on-deck" && <span className="hidden sm:inline text-console-label text-muted shrink-0 uppercase">On deck</span>}
           {row.status !== "confirmed" && (
             <span className="text-console-label text-muted-2 shrink-0 uppercase">{row.status}</span>
+          )}
+          {lock && (
+            <span data-row-lock={lock.mine ? "mine" : "other"} title={lockSentence(lock)} className="inline-flex items-center gap-1 text-console-label text-status-orange shrink-0">
+              <Lock className="h-3 w-3" strokeWidth={2.5} aria-hidden="true" />
+              {lock.mine ? "Locked by you" : `Locked: ${lock.ownerName}`}
+              <span className="sr-only">. {lockSentence(lock)}</span>
+            </span>
           )}
           {/* One compact icon standing in for every production/remarks
               field the row doesn't otherwise show (row-hierarchy point 5) —
@@ -1451,7 +2784,10 @@ function ProgramRowView({
         </div>
         {/* Below 640px the numeric columns are gone, so start and duration
             ride here instead — a rundown row without its time is useless. */}
-        <p className="text-console-meta text-muted-2 truncate">
+        <p className="text-console-meta text-muted-2 sm:truncate">
+          {isCurrent && <span className="sm:hidden text-status-green font-medium uppercase">Current · </span>}
+          {livePosition === "next" && <span className="sm:hidden text-status-blue font-medium uppercase">Next · </span>}
+          {livePosition === "on-deck" && <span className="sm:hidden text-muted font-medium uppercase">On deck · </span>}
           <span className="tnum sm:hidden">
             {row.sort_order}
             {" · "}
@@ -1467,29 +2803,29 @@ function ProgramRowView({
           {row.presenter && <span className="sm:hidden">{" · "}</span>}
           {row.presenter}
         </p>
+        <MatchSnippets match={match} />
       </div>
 
-      <span role="cell" aria-label="Start" className="tnum hidden sm:block text-console-meta text-muted text-right">
-        {row.start_time ?? "—"}
-      </span>
-      {/* Orange, not just muted "—", when a real timed item (not a
-          deliberately duration-less break) is missing one — this used to
-          be visible only as an aggregate count in the header ("N missing
-          duration"), with no way to tell *which* row without scanning the
-          whole list by eye. A blank duration means this item can't
-          contribute to schedule math, drift, or the live countdown once
-          it goes live — an error worth flagging where the operator is
-          already looking, not just tallying (error prevention). */}
-      <span
-        role="cell"
-        aria-label="Duration"
-        className={cn(
-          "tnum hidden sm:block text-console-meta text-right",
-          row.duration > 0 ? "text-muted-2" : row.type === "break" ? "text-muted-2" : "text-status-orange font-medium"
-        )}
-      >
-        {row.duration > 0 ? `${row.duration}m` : row.type === "break" ? "—" : "Missing"}
-      </span>
+      {colsUi.shown.map((c) => {
+        const id = c.column.id;
+        const pin = c.column.pinned ? { left: colsUi.pins.get(id) } : undefined;
+        const pinCls = c.column.pinned ? "sm:sticky sm:z-10 bg-background" : "";
+        if (id === "duration") {
+          // Orange, not just muted "—", when a real timed item (not a deliberately duration-less break) is missing one: a blank duration can't
+          // contribute to schedule math, drift or the live countdown, so it is flagged where the operator is already looking.
+          return (
+            <span key={id} role="cell" aria-label="Duration" style={pin} className={cn("tnum hidden sm:block text-console-meta text-right", pinCls, row.duration > 0 ? "text-muted-2" : row.type === "break" ? "text-muted-2" : "text-status-orange font-medium")}>
+              {row.duration > 0 ? `${row.duration}m` : row.type === "break" ? "—" : "Missing"}
+            </span>
+          );
+        }
+        const text = id === "start" ? row.start_time ?? "—" : id === "end" ? row.end_time ?? "—" : c.def.get(row, colsUi.rooms) || "—";
+        return (
+          <span key={id} role="cell" aria-label={c.def.label} style={pin} title={text.length > 18 ? text : undefined} className={cn("hidden sm:block text-console-meta text-muted [overflow-wrap:anywhere]", id === "start" || id === "end" ? "tnum" : "", c.def.align === "right" ? "text-right" : "text-left", pinCls)}>
+            {text}
+          </span>
+        );
+      })}
 
       {/* Row actions stay dim until the row is hovered or focused within,
           so 40 rows of icons don't compete with the content. They remain
@@ -1510,27 +2846,37 @@ function ProgramRowView({
           stop, just closes the "aria-label with no visible hint for a
           sighted mouse user" gap DESIGN.md's component table calls out for
           icon-only controls. */}
-      <div role="cell" aria-label="Actions" className="flex items-center justify-end gap-2 opacity-60 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-[110ms]">
+      <div role="cell" aria-label="Actions" className="flex items-center justify-end gap-2 @max-[17rem]:col-start-4 opacity-60 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-[110ms]">
+        {/* F05: Edit stays one visible tap on desktop (and the title edits
+            on every size); move and delete are grouped in one named menu,
+            which also gives reordering a click/tap path besides dragging. */}
         <Tooltip content={`Edit ${row.name}`}>
           <button
             type="button"
             aria-label={`Edit ${row.name}`}
             onClick={onEdit}
-            className="grid h-11 w-11 place-items-center rounded-control text-muted-2 cursor-pointer transition-colors duration-[110ms] hover:bg-raised hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="hidden sm:grid h-11 w-11 place-items-center rounded-control text-muted-2 cursor-pointer transition-colors duration-[110ms] hover:bg-raised hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             <Pencil className="h-3.5 w-3.5" strokeWidth={2} />
           </button>
         </Tooltip>
-        <Tooltip content={`Delete ${row.name}`}>
-          <button
-            type="button"
-            aria-label={`Delete ${row.name}`}
-            onClick={onDelete}
-            className="grid h-11 w-11 place-items-center rounded-control text-muted-2 cursor-pointer transition-colors duration-[110ms] hover:bg-status-red/12 hover:text-status-red focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <Trash2 className="h-3.5 w-3.5" strokeWidth={2} />
-          </button>
-        </Tooltip>
+        <OverflowMenu
+          iconOnly
+          label={`Actions for ${row.name}`}
+          items={[
+            { label: "Edit cue", icon: Pencil, onClick: onEdit },
+            ...(onMoveUp ? [{ label: "Move up", icon: ArrowUp, onClick: onMoveUp }] : []),
+            ...(onMoveDown ? [{ label: "Move down", icon: ArrowDown, onClick: onMoveDown }] : []),
+            ...(locksUi?.canLock ? [lock ? (lock.mine || isOwnerRole ? { label: lock.mine ? "Release lock" : "Unlock (event owner)", icon: LockOpen, onClick: () => locksUi.unlock(row) } : null) : { label: "Lock for editing…", icon: Lock, onClick: () => locksUi.lock(row) }].filter((x): x is NonNullable<typeof x> => x !== null) : []),
+            ...(colsUi.hide && livePosition !== "current" ? [{ label: "Hide from my view", icon: EyeOff, onClick: () => colsUi.hide?.(row.id) }] : []),
+            ...(rowActions ? [{ label: "Duplicate cue", icon: Copy, onClick: () => rowActions.duplicate(row) }] : []),
+            ...(rowActions ? [{ label: "Copy to another show…", icon: Copy, onClick: () => rowActions.copyTo(row) }] : []),
+            ...(rowActions ? [{ label: "Tell affected people…", icon: Megaphone, onClick: () => rowActions.notify(row) }] : []),
+            ...(rowActions ? [{ label: "Comments and tasks", icon: MessageSquare, onClick: () => rowActions.comments(row) }] : []),
+            ...(rowActions ? [row.status === "cut" ? { label: "Reinstate cue", icon: Undo2, onClick: () => rowActions.reinstate(row) } : { label: "Cancel cue…", icon: Ban, onClick: () => rowActions.cancel(row) }] : []),
+            { label: "Delete cue", icon: Trash2, onClick: onDelete, tone: "danger" as const },
+          ]}
+        />
       </div>
     </div>
   );
@@ -1548,6 +2894,8 @@ function SortableProgramRow({
   onToggleSelect,
   onEdit,
   onDelete,
+  onMoveUp,
+  onMoveDown,
 }: {
   row: ProgramRow;
   selected: boolean;
@@ -1556,6 +2904,8 @@ function SortableProgramRow({
   onToggleSelect: (checked: boolean, shiftKey: boolean) => void;
   onEdit: () => void;
   onDelete: () => void;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: row.id });
   const style: React.CSSProperties = {
@@ -1578,6 +2928,8 @@ function SortableProgramRow({
       onToggleSelect={onToggleSelect}
       onEdit={onEdit}
       onDelete={onDelete}
+      onMoveUp={onMoveUp}
+      onMoveDown={onMoveDown}
       setNodeRef={setNodeRef}
       style={style}
       className={isDragging ? "bg-raised rounded-control border-b-transparent" : undefined}
@@ -1674,103 +3026,5 @@ function PartitionStartTimeEditor({
       aria-label="Section start time"
       className="tnum h-7 w-24 shrink-0 rounded-control border border-line bg-background px-2 text-console-meta text-primary outline-none transition-[border-color,box-shadow] duration-[110ms] focus:border-accent focus:ring-[3px] focus:ring-accent/15"
     />
-  );
-}
-
-type BulkEditKind = "color_tag" | "status" | "partition";
-
-// Applies one field/value to every selected item at once (item 5's other
-// half — bulk delete already existed). Color tag uses the same constrained
-// swatch picker as the Add Item form (item 6a) rather than a second,
-// inconsistent free-text input.
-function BulkEditPanel({
-  partitions,
-  applying,
-  onApplyField,
-  onApplyPartition,
-  onCancel,
-}: {
-  partitions: Partition[];
-  applying: boolean;
-  onApplyField: (field: string, value: string | null) => void;
-  onApplyPartition: (partitionId: string | null) => void;
-  onCancel: () => void;
-}) {
-  const [kind, setKind] = useState<BulkEditKind>("color_tag");
-  const [colorValue, setColorValue] = useState<string | null>(null);
-  const [statusValue, setStatusValue] = useState("confirmed");
-  const [partitionValue, setPartitionValue] = useState<string>("");
-
-  return (
-    <div className="flex flex-col gap-3 min-w-[19rem]">
-      <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-        <span className="text-console-label text-muted-2 shrink-0">Set</span>
-        {/* One dropdown primitive throughout — the native <select> that used
-            to sit here rendered the OS menu, which on this dark ground was
-            a light popup in the middle of a console. */}
-        <Select
-          value={kind}
-          onChange={(v) => setKind(v as BulkEditKind)}
-          options={[
-            { value: "color_tag", label: "Color tag" },
-            { value: "status", label: "Status" },
-            { value: "partition", label: "Section" },
-          ]}
-          searchable={false}
-          aria-label="Field to apply"
-          className="w-full sm:w-40"
-        />
-      </div>
-
-      <div className="flex flex-col gap-3">
-        {kind === "color_tag" && (
-          <ColorTagPicker value={colorValue} onChange={setColorValue} aria-label="Color tag value" />
-        )}
-        {kind === "status" && (
-          <Select
-            value={statusValue}
-            onChange={setStatusValue}
-            options={[
-              { value: "confirmed", label: "Confirmed" },
-              { value: "draft", label: "Draft" },
-              { value: "cut", label: "Cut" },
-              { value: "tbd", label: "TBD" },
-            ]}
-            searchable={false}
-            aria-label="Status value"
-            className="w-full sm:w-56"
-          />
-        )}
-        {kind === "partition" && (
-          <Select
-            value={partitionValue}
-            onChange={setPartitionValue}
-            options={[{ value: "", label: "No section" }, ...partitions.map((p) => ({ value: p.id, label: p.label }))]}
-            placeholder="Choose a section…"
-            aria-label="Section value"
-            className="w-full sm:w-56"
-          />
-        )}
-      </div>
-
-      <div className="flex items-center gap-2 pt-1 border-t border-line-soft">
-        <Button
-          variant="primary"
-          size="sm"
-          loading={applying}
-          className="mt-2"
-          onClick={() => {
-            if (kind === "color_tag") onApplyField("color_tag", colorValue);
-            else if (kind === "status") onApplyField("status", statusValue);
-            else onApplyPartition(partitionValue || null);
-          }}
-        >
-          Apply to selection
-        </Button>
-        <Button variant="ghost" size="sm" onClick={onCancel} disabled={applying} className="mt-2">
-          Cancel
-        </Button>
-      </div>
-    </div>
   );
 }

@@ -55,6 +55,8 @@ export async function requireEventAccess(
       .select("role")
       .eq("event_id", eventId)
       .eq("user_id", user.id)
+      // Only an ACCEPTED membership grants anything: a pending row, however it came to carry a user id, does not.
+      .eq("status", "accepted")
       .maybeSingle();
     if (!collab) {
       return NextResponse.json({ ok: false, error: "Event not found" }, { status: 404 });

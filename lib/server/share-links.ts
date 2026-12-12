@@ -40,6 +40,8 @@ export interface ShareLinkRow {
   expires_at: string;
   revoked_at: string | null;
   last_used_at: string | null;
+  /** "backstage" links may deliver presenter contacts on the green-room screen; absent or anything else = public. */
+  audience?: string | null;
 }
 
 export type ShareLinkInvalidReason = "not_found" | "revoked" | "expired";

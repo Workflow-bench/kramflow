@@ -1,0 +1,211 @@
+// @vitest-environment node
+/* eslint-disable @typescript-eslint/no-explicit-any -- scripted page globals */
+import path from "node:path";
+import { type Browser, type Page } from "playwright-core";
+import { expect } from "@playwright/test";
+import { afterAll, beforeAll, describe, it, vi } from "vitest";
+import { prepare, STUBS, type Prepared } from "../run-authority/build";
+
+vi.setConfig({ testTimeout: 90_000 });
+// Settings 10 R1 M1 / M4: the REAL AuthProvider, identity controller, session store and sign-out request helpers, with only the auth EVENT SOURCE and the two logout routes scripted (qa/nav/auth-owner-entry.tsx).
+// SYNTHETIC real-provider proof: no real GoTrue, Next or database. A navigation after a confirmed sign-out is observed as the page leaving for the start page (file:///), and "did not navigate" as the URL staying put.
+STUBS["next/navigation"] = `export const useRouter=()=>({push(){},replace(){},refresh(){},back(){},forward(){},prefetch(){}});export const usePathname=()=>'/e/event-1/settings';export const useSearchParams=()=>new URLSearchParams();`;
+STUBS["@/lib/supabase/client"] = `export const supabaseBrowser=()=>({auth:{getSession:async()=>({data:{session:window.__sb.session()}}),onAuthStateChange:(cb)=>{window.__sb.callback(cb);return {data:{subscription:{unsubscribe(){}}}}}}});export const refreshRealtimeAuth=()=>{};export const realtimeReady=()=>Promise.resolve();`;
+let prepared: Prepared; let browser: Browser | null = null; let skipReason: string | null = null;
+beforeAll(async () => { prepared = await prepare(path.join(__dirname, "auth-owner-entry.tsx"), path.join(__dirname, "auth-owner-fixture.ts")); ({ browser, skipReason } = prepared); }, 560_000);
+afterAll(async () => { await prepared?.close(); });
+const SKIP = (ctx: { skip: () => void }) => skipReason && ctx.skip();
+
+const A = "user-aaaa", B = "user-bbbb";
+const ATT = (n: number) => `aaaaaaaa-aaaa-4aaa-8aaa-${String(n).padStart(12, "0")}`;
+const X = (p: Page, fn: string, ...a: any[]) => p.evaluate(([f, args]) => (window as any).__net[f](...args), [fn, a] as [string, any[]]);
+const act = (p: Page, fn: "lock" | "global", ...a: any[]) => p.evaluate(([f, args]) => (window as any).__act[f](...args), [fn, a] as [string, any[]]);
+const emit = (p: Page, ev: string, id: string, sid: string) => p.evaluate(([e, i, s]) => (window as any).__sb.emit(e, i, s), [ev, id, sid]);
+const result = (p: Page, k: string) => p.evaluate((key) => (window as any).__results[key] ?? null, k);
+const ident = (p: Page) => p.locator("[data-identity]");
+const nets = (p: Page) => X(p, "calls") as Promise<{ path: string }[]>;
+const SENTINEL = (id: string) => `kramflow-offline:essentials:${id}:event-1`;
+async function open(): Promise<Page> {
+  const ctx = await browser!.newContext(); const p = await ctx.newPage(); p.setDefaultTimeout(10_000);
+  p.on("pageerror", (e) => console.warn("[owner pageerror]", String(e.stack).slice(0, 600)));
+  await p.goto(`file://${path.join(prepared.dir, "index.html")}#%7B%7D`);
+  await expect(ident(p)).toHaveText(A);
+  return p;
+}
+const away = async (p: Page) => p.waitForURL((u) => u.href === "file:///", { timeout: 8_000 }).then(() => true).catch(() => false);
+const stays = async (p: Page) => { await p.waitForTimeout(600); return p.url().includes("index.html"); };
+async function seed(p: Page, id: string) { await p.evaluate((k) => localStorage.setItem(k, "{}"), SENTINEL(id)); }
+const hasSentinel = (p: Page, id: string) => p.evaluate((k) => localStorage.getItem(k) !== null, SENTINEL(id));
+const confirmDlg = (p: Page) => p.getByRole("alertdialog");
+
+describe("M1: the real AuthProvider fences every sign-out result by its owner", () => {
+  it("same owner (control): a confirmed LOCAL sign-out clears identity and caches and navigates once; a confirmed GLOBAL one does too", async (ctx) => {
+    SKIP(ctx);
+    let p = await open(); await seed(p, A);
+    await act(p, "lock", "L1"); await expect.poll(async () => (await nets(p)).length).toBe(1);
+    await X(p, "ack", 0);
+    expect(await away(p)).toBe(true);
+    await p.context().close();
+    p = await open();
+    await act(p, "global", "G1", A, ATT(1)); await expect.poll(async () => (await nets(p)).length).toBe(1);
+    expect((await nets(p))[0].path).toBe("/api/auth/logout-all");
+    await X(p, "ack", 0);
+    expect(await away(p)).toBe(true);
+    await p.context().close();
+  });
+  it("A -> B: a late LOCAL success for A does not clear B, B's caches or navigate; the same for a late GLOBAL success", async (ctx) => {
+    SKIP(ctx);
+    for (const kind of ["lock", "global"] as const) {
+      const p = await open();
+      if (kind === "lock") await act(p, "lock", "K"); else await act(p, "global", "K", A, ATT(2));
+      await expect.poll(async () => (await nets(p)).length).toBe(1);
+      await emit(p, "SIGNED_IN", B, "sess-b1"); await expect(ident(p)).toHaveText(B); await seed(p, B);
+      await X(p, "ack", 0);
+      await expect.poll(() => result(p, "K")).not.toBeNull();
+      await expect(ident(p)).toHaveText(B);
+      expect(await hasSentinel(p, B)).toBe(true);
+      expect(await stays(p)).toBe(true);
+      await p.context().close();
+    }
+  });
+  it("A -> B -> A: the first A's late result does not touch the second A; a NEW session of the same account is a different owner too", async (ctx) => {
+    SKIP(ctx);
+    let p = await open();
+    await act(p, "global", "K", A, ATT(3)); await expect.poll(async () => (await nets(p)).length).toBe(1);
+    await emit(p, "SIGNED_IN", B, "sess-b1"); await emit(p, "SIGNED_IN", A, "sess-a2"); await expect(ident(p)).toHaveText(A); await seed(p, A);
+    await X(p, "ack", 0); await expect.poll(() => result(p, "K")).not.toBeNull();
+    expect(await hasSentinel(p, A)).toBe(true); expect(await stays(p)).toBe(true); await expect(ident(p)).toHaveText(A);
+    await p.context().close();
+    p = await open(); // same account, new session
+    await act(p, "lock", "K"); await expect.poll(async () => (await nets(p)).length).toBe(1);
+    await emit(p, "SIGNED_IN", A, "sess-a-NEW"); await seed(p, A);
+    await X(p, "ack", 0); await expect.poll(() => result(p, "K")).not.toBeNull();
+    await expect(ident(p)).toHaveText(A); expect(await hasSentinel(p, A)).toBe(true); expect(await stays(p)).toBe(true);
+    await p.context().close();
+  });
+  it("a refresh or refocus of the SAME session while the request is in flight does not make the result stale: the owner's own cleanup still applies", async (ctx) => {
+    SKIP(ctx);
+    const p = await open();
+    await act(p, "lock", "K"); await expect.poll(async () => (await nets(p)).length).toBe(1);
+    await emit(p, "TOKEN_REFRESHED", A, "sess-a1"); await emit(p, "SIGNED_IN", A, "sess-a1");
+    await X(p, "ack", 0);
+    expect(await away(p)).toBe(true);
+    await p.context().close();
+  });
+  it("unmount / remount: a result that arrives after the provider was replaced applies nothing to the new provider", async (ctx) => {
+    SKIP(ctx);
+    const p = await open();
+    await act(p, "global", "K", A, ATT(4)); await expect.poll(async () => (await nets(p)).length).toBe(1);
+    await p.evaluate(() => (window as any).__remount(false)); await expect(p.locator("[data-unmounted]")).toBeVisible();
+    await p.evaluate(() => (window as any).__remount(true)); await expect(ident(p)).toHaveText(A); await seed(p, A);
+    await X(p, "ack", 0); await p.waitForTimeout(400);
+    expect(await hasSentinel(p, A)).toBe(true); expect(await stays(p)).toBe(true); await expect(ident(p)).toHaveText(A);
+    await p.context().close();
+  });
+  it("a late result after a NEW action: the first (unknown by deadline is simulated by an old owner) cannot apply over the second; the second applies for its own owner", async (ctx) => {
+    SKIP(ctx);
+    const p = await open();
+    await act(p, "lock", "OLD"); await expect.poll(async () => (await nets(p)).length).toBe(1);
+    await emit(p, "SIGNED_IN", B, "sess-b1"); await expect(ident(p)).toHaveText(B); await seed(p, B);
+    await act(p, "lock", "NEW"); await expect.poll(async () => (await nets(p)).length).toBe(2);
+    await X(p, "ack", 0); // the OLD answer arrives first: nothing happens
+    await p.waitForTimeout(400); await expect(ident(p)).toHaveText(B); expect(await hasSentinel(p, B)).toBe(true); expect(await stays(p)).toBe(true);
+    await X(p, "ack", 0); // then the NEW one, for B: B's own confirmed sign-out applies
+    expect(await away(p)).toBe(true);
+    await p.context().close();
+  });
+  it("refusal, lost answer and wrong acknowledgement apply nothing for the current owner, and report honestly (local: not confirmed; global: refused / unknown)", async (ctx) => {
+    SKIP(ctx);
+    const p = await open(); await seed(p, A);
+    await act(p, "lock", "L1"); await expect.poll(async () => (await nets(p)).length).toBe(1);
+    await X(p, "respond", 0, 500, { ok: false });
+    await expect.poll(() => result(p, "L1")).toBe(false);
+    await act(p, "lock", "L2"); await expect.poll(async () => (await nets(p)).length).toBe(2);
+    await X(p, "respond", 0, 200, { ok: true, scope: "global" }); // a global answer is not the local acknowledgement
+    await expect.poll(() => result(p, "L2")).toBe(false);
+    await act(p, "lock", "L3"); await expect.poll(async () => (await nets(p)).length).toBe(3);
+    await X(p, "respond", 0, 200, { ok: true }); await expect.poll(() => result(p, "L3")).toBe(false);
+    await act(p, "global", "G1", A, ATT(5)); await expect.poll(async () => (await nets(p)).length).toBe(4);
+    await X(p, "respond", 0, 409, { ok: false }); await expect.poll(() => result(p, "G1")).toMatchObject({ kind: "refused", status: 409 });
+    await act(p, "global", "G2", A, ATT(6)); await expect.poll(async () => (await nets(p)).length).toBe(5);
+    await X(p, "lose", 0); await expect.poll(() => result(p, "G2")).toMatchObject({ kind: "unknown" });
+    await act(p, "global", "G3", A, ATT(7)); await expect.poll(async () => (await nets(p)).length).toBe(6);
+    await X(p, "respond", 0, 200, { ok: true, scope: "global", accountId: A, attemptId: ATT(99) }); await expect.poll(() => result(p, "G3")).toMatchObject({ kind: "unknown" });
+    await expect(ident(p)).toHaveText(A); expect(await hasSentinel(p, A)).toBe(true); expect(await stays(p)).toBe(true);
+    await act(p, "global", "G4", B, ATT(8)); await expect.poll(() => result(p, "G4")).toMatchObject({ kind: "refused", status: 409 }); // another account's id is refused before anything is sent
+    expect((await nets(p)).length).toBe(6);
+    await p.context().close();
+  });
+});
+
+describe("M4: the question comes BEFORE any request (real provider, shared by every entry point that calls lock/signOutEverywhere)", () => {
+  it("unsaved work: no request until the person decides; Keep editing / Escape / backdrop send NOTHING; Sign out anyway sends one and leaves without a second prompt", async (ctx) => {
+    SKIP(ctx);
+    const p = await open(); await seed(p, A);
+    await p.evaluate(() => (window as any).__setRisk("unsaved"));
+    p.on("dialog", (d) => { void d.dismiss(); }); // a post-mutation Stay/Leave prompt would be dismissed = Stay; it must not even appear
+    const before = (await nets(p)).length;
+    await act(p, "lock", "K");
+    await expect(confirmDlg(p)).toContainText("unsaved changes");
+    await expect(confirmDlg(p)).toContainText("not saved or kept anywhere");
+    await expect(confirmDlg(p)).not.toContainText(/recover|restore|auto-?saved/i);
+    expect((await nets(p)).length).toBe(before);
+    await confirmDlg(p).getByRole("button", { name: "Keep editing" }).click(); await expect(confirmDlg(p)).toHaveCount(0);
+    await expect.poll(() => result(p, "K")).toBe(true); // nothing to report
+    for (const how of ["escape", "backdrop"]) {
+      await act(p, "lock", `K-${how}`); await expect(confirmDlg(p)).toBeVisible();
+      if (how === "escape") await p.keyboard.press("Escape"); else await p.mouse.click(4, 4);
+      await expect(confirmDlg(p)).toHaveCount(0);
+    }
+    expect((await nets(p)).length).toBe(before); await expect(ident(p)).toHaveText(A); expect(await hasSentinel(p, A)).toBe(true);
+    await act(p, "lock", "GO"); await confirmDlg(p).getByRole("button", { name: "Sign out anyway" }).click();
+    await expect.poll(async () => (await nets(p)).length).toBe(before + 1);
+    await X(p, "ack", 0);
+    expect(await away(p)).toBe(true); // left for the start page with the unsaved-work prompt bypassed (a second Stay/Leave trap would have kept the page)
+    await p.context().close();
+  });
+  it("a page's own beforeunload warning does not trap the navigation after a confirmed sign-out", async (ctx) => {
+    SKIP(ctx);
+    const p = await open();
+    const seen: string[] = []; p.on("dialog", (d) => { seen.push(d.type()); void d.dismiss(); });
+    await p.evaluate(() => { window.addEventListener("beforeunload", (e) => { e.preventDefault(); e.returnValue = ""; }); (window as any).__setRisk("none"); });
+    await p.click("body"); // user activation, so the browser may show the prompt
+    await act(p, "lock", "K"); await expect.poll(async () => (await nets(p)).length).toBe(1); await X(p, "ack", 0);
+    expect(await away(p)).toBe(true); expect(seen).toEqual([]);
+    await p.context().close();
+  });
+  it("sending / unknown risks are worded without any promise to wait, cancel or settle; the global path asks the same question before its request", async (ctx) => {
+    SKIP(ctx);
+    const p = await open();
+    for (const [risk, need] of [["sending", "does not wait for it or cancel it"], ["unknown", "does not settle, cancel or undo it"]] as const) {
+      await p.evaluate((r) => (window as any).__setRisk(r), risk);
+      await act(p, "global", `G-${risk}`, A, ATT(10)); await expect(confirmDlg(p)).toContainText(need);
+      expect((await nets(p)).length).toBe(0);
+      await confirmDlg(p).getByRole("button", { name: "Keep editing" }).click();
+      await expect.poll(() => result(p, `G-${risk}`)).toMatchObject({ kind: "kept" });
+    }
+    expect((await nets(p)).length).toBe(0);
+    await p.evaluate(() => (window as any).__setRisk("unsaved"));
+    await act(p, "global", "G-go", A, ATT(11)); await confirmDlg(p).getByRole("button", { name: "Sign out anyway" }).click();
+    await expect.poll(async () => (await nets(p)).length).toBe(1);
+    await p.context().close();
+  });
+  it("the question does not outlive its owner: if the account changes while it is open it closes as Keep and sends nothing", async (ctx) => {
+    SKIP(ctx);
+    const p = await open();
+    await p.evaluate(() => (window as any).__setRisk("unsaved"));
+    await act(p, "lock", "K"); await expect(confirmDlg(p)).toBeVisible();
+    await emit(p, "SIGNED_IN", B, "sess-b1");
+    await expect(confirmDlg(p)).toHaveCount(0);
+    await expect.poll(() => result(p, "K")).toBe(true);
+    expect((await nets(p)).length).toBe(0); await expect(ident(p)).toHaveText(B);
+    await p.context().close();
+  });
+  it("clean work is not asked: the request goes straight out", async (ctx) => {
+    SKIP(ctx);
+    const p = await open();
+    await act(p, "lock", "K"); await expect.poll(async () => (await nets(p)).length).toBe(1);
+    await expect(confirmDlg(p)).toHaveCount(0);
+    await p.context().close();
+  });
+});

@@ -62,3 +62,13 @@ describe("commitCueSheet (single atomic RPC)", () => {
     expect(JSON.stringify(result)).not.toContain("sessions_pkey");
   });
 });
+
+describe("validateRows names the failing field (KF-084)", () => {
+  it("returns a field key for each message", async () => {
+    const { validateRows } = await import("./cue-sheet-commit");
+    const out = validateRows([{ sort_order: 0, session_id: "s", type: "item", name: "", duration: -1, audio_mics: false, audio_track: false, video_sidescreen: "none", backdrop: false, video_ppt_needed: false, status: "confirmed" } as never]);
+    expect(out).toHaveLength(1);
+    expect(out[0].fields).toHaveLength(out[0].errors.length);
+    expect(out[0].fields).toEqual(expect.arrayContaining(["name", "duration"]));
+  });
+});

@@ -1,146 +1,230 @@
 "use client";
 
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
-import { ChevronDown, FileSpreadsheet, Gauge, MonitorPlay, Settings as SettingsIcon, Smartphone } from "lucide-react";
+import { ChevronDown, ExternalLink } from "lucide-react";
 import { useEventId } from "@/lib/event-context";
-import { LinkButton } from "@/components/ui/button";
+import { Button, LinkButton } from "@/components/ui/button";
 import { Popover } from "@/components/ui/popover";
+import { DESTINATIONS, PERSISTENT, destinationById, destinationHref, resolveDestination, type Destination, type DestinationId } from "@/lib/nav/destinations";
+import { fitNav } from "@/lib/nav/fit";
+import { useNavPrefs } from "@/lib/nav/use-nav-prefs";
+import { DESTINATION_ICON } from "@/components/operator/nav-icons";
 import { cn } from "@/lib/utils";
 
-type Destination = "console" | "cue-sheet" | "displays" | "settings";
+// The one event navigation, from the destination registry (lib/nav/destinations.ts).
+//
+// Anatomy: a real <nav aria-label="Event navigation"> holding the grouped links (the person's pinned shortcuts; by default Plan, Run,
+// Displays and Settings) with ONE "More" disclosure for every other tool, and, beside that group, the persistent Remote link. Remote is
+// outside the pins and outside More: it is always shown, whatever is stored, and its measured width (plus the gap before it) is reserved
+// before any pinned link is fitted. Which pinned links fit is decided from the width this nav actually has (a ResizeObserver on its own
+// cell, not a viewport breakpoint): optional shortcuts move into More from the end first; if even the core links do not fit the group
+// becomes a single labelled "Navigate: X" disclosure listing every other destination, still with Remote beside it. When even that pair
+// cannot share a line (very large text on a narrow phone) Remote wraps below instead of shrinking. Only one representation is rendered
+// at a time, so there are never two sets of links (and focus stops) for the same destinations. Widths are measured on the real links and
+// cached; they are re-measured only when the container, the shortcuts, Remote's own size (text size, pointer) or the fonts change, never
+// on the header's clock tick.
+const GAP = 4;
+const FALLBACK_WIDTH = 96;
+type Icon = typeof DESTINATION_ICON[DestinationId];
 
-// Broadcast Center lives under /e/[eventId]/broadcast, not /displays — it's
-// still its own route (a live-composing surface, not a shallow sub-page),
-// but navigationally it's part of "outputs I'm distributing," so it
-// highlights the same tab as Displays rather than counting as a 5th
-// destination. See kramflow_nav_layout_ground_up.md.
-function destinationFor(pathname: string): Destination {
-  if (pathname.includes("/operator/cue-sheet")) return "cue-sheet";
-  if (pathname.includes("/displays") || pathname.includes("/broadcast")) return "displays";
-  if (pathname.includes("/settings")) return "settings";
-  return "console";
+function Label({ d, Ico }: { d: Destination; Ico: Icon }) {
+  return (<><Ico className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" /><span>{d.label}</span></>);
 }
 
-// Phase 7a: Console's icon was LayoutDashboard — a near-duplicate of
-// Dashboard's own LayoutGrid (EventIdentity's "All events" link), and it
-// read as "a dashboard" rather than "the live control surface." Gauge is
-// unclaimed elsewhere in this exact vocabulary (unlike Radio/MonitorPlay/
-// SlidersHorizontal, each already assigned) and reads as a control panel.
-// See DESIGN.md's canonical destination-icon table — this is the one
-// entry that changed; every other destination was already consistent.
-const TABS: { id: Destination; label: string; path: string; icon: React.ComponentType<{ className?: string; strokeWidth?: number }> }[] = [
-  { id: "console", label: "Console", path: "/operator", icon: Gauge },
-  { id: "cue-sheet", label: "Cue Sheet", path: "/operator/cue-sheet", icon: FileSpreadsheet },
-  { id: "displays", label: "Displays", path: "/displays", icon: MonitorPlay },
-  { id: "settings", label: "Settings", path: "/settings", icon: SettingsIcon },
-];
+// Presentation is the shared Button family, as the original grouped navigation was: the current destination is the shared "primary"
+// treatment (cream fill, dark text), every other one is the muted "ghost" treatment, inside one hugging group (the same
+// rounded-full / border-line-soft / bg-card/50 recipe the original nav used). Touch targets come from the shared size="sm" policy
+// ([pointer:coarse] min-h-11 in button.tsx), not from invisible hit-region expansions, so neighbouring links can never overlap.
+// The group's own chrome (1px border + 4px padding each side) is taken off the width the links may use.
+const NAME_GAP = 8; // the Button's gap-2 between More and the current-tool name
+const GROUP_CHROME = 10; // at its tightest (short windows) the group's chrome is 6px; using 10 everywhere is the conservative bound
+const PERSISTENT_GAP = 6; // gap-1.5 between the group and Remote
 
-// The one shared top-level nav row for every in-event screen — Console,
-// Cue Sheet, Displays, and Settings are peers reachable from any of them,
-// not a hierarchy that funnels back through Console first.
-//
-// Kramflow UI Shell v1 (Phase 4): two distinct renderings, not one markup
-// shrunk with CSS. Below md: (real mobile, not "desktop nav with smaller
-// icons") a single compact, fully-labeled trigger opens a Popover listing
-// every destination by name — replacing the old behaviour of hiding each
-// pill's text below sm: via `hidden sm:inline`, which meant a mobile
-// operator saw four bare icons and had to guess. `display:none` content is
-// also excluded from accessible-name computation, so that old markup
-// resolved to zero accessible name below 640px despite carrying an
-// aria-label — confirmed live during the 2026-09 convergence sprint. The
-// new mobile trigger's label is always in the DOM, not display:none'd.
-// md: and up keeps the pill group, labels always visible now (tablet is
-// not "desktop with room to spare, so hide labels" — 834px has plenty of
-// room for icon+label pills).
+function ItemLink({ d, eventId, active, onNavigate, row, standalone }: { d: Destination; eventId: string; active: boolean; onNavigate?: () => void; row?: boolean; standalone?: "bar" | "compact" }) {
+  const Ico = DESTINATION_ICON[d.id];
+  const external = !!d.external;
+  return (
+    <LinkButton
+      href={destinationHref(eventId, d)}
+      variant={row ? "ghost" : active ? "primary" : "ghost"}
+      size="sm"
+      data-nav-id={d.id}
+      target={external ? "_blank" : undefined}
+      rel={external ? "noopener noreferrer" : undefined}
+      aria-current={active ? "page" : undefined}
+      title={d.description}
+      onClick={onNavigate}
+      className={cn(
+        row ? "w-full min-h-11 justify-start rounded-none px-3" : "rounded-full",
+        row && active && "bg-card-hover text-primary",
+        // Remote on its own beside the group: the same muted ghost link with the group's soft border, so it reads as navigation (a place to
+        // go), never as a live command. It never shrinks or truncates; at large text it wraps to the next line instead.
+        standalone && "shrink-0 whitespace-nowrap border border-line-soft",
+        standalone === "compact" && "rounded-control"
+      )}
+    >
+      <Label d={d} Ico={Ico} />
+      {external && (
+        <>
+          <ExternalLink className="h-3 w-3 shrink-0 text-muted-2" strokeWidth={2} aria-hidden="true" />
+          <span className="sr-only">(opens in a new tab)</span>
+        </>
+      )}
+    </LinkButton>
+  );
+}
+
 export function EventNav() {
   const eventId = useEventId();
   const pathname = usePathname();
-  const active = destinationFor(pathname);
-  const activeTab = TABS.find((t) => t.id === active) ?? TABS[0];
+  const active = resolveDestination(pathname, eventId);
+  const activeDest = active ? destinationById(active) : null;
+  const prefs = useNavPrefs();
+  const cellRef = useRef<HTMLDivElement>(null);
+  const moreId = useId();
+  const [measure, setMeasure] = useState<{ avail: number; widths: Record<string, number>; more: number; name: number; persistent: number } | null>(null);
+  const widthsRef = useRef<Record<string, number>>({});
+
+  const bar = useMemo(() => DESTINATIONS.filter((d) => prefs.pinned.includes(d.id)), [prefs.pinned]);
+  const barKey = bar.map((d) => d.id).join(",");
+  const haveAll = measure !== null && bar.every((d) => (measure.widths[d.id] ?? 0) > 0) && (PERSISTENT.length === 0 || measure.persistent > 0);
+
+  // Measure the real links and the cell. The observer's first callback arrives before the first paint, so there is no flash of
+  // an unfitted bar; later callbacks only change state when a width actually changed (no resize loop).
+  useEffect(() => {
+    const cell = cellRef.current;
+    if (!cell) return;
+    const read = () => {
+      const widths = { ...widthsRef.current };
+      cell.querySelectorAll<HTMLElement>("[data-nav-id]").forEach((el) => {
+        const w = el.getBoundingClientRect().width;
+        const id = el.dataset.navId as string;
+        if (w > 0 && el.closest("[data-nav-bar]")) widths[id] = Math.ceil(w);
+      });
+      widthsRef.current = widths;
+      // More's own width WITHOUT the current-tool name (the compact form's button is wider and says something else; it is not measured as
+      // More). Below md More also shows the name of the current tool when it sits inside it, so that name's width (taken from a hidden
+      // copy that is always rendered, and 0 at md and up where the name is not shown) is subtracted from the live button when present.
+      const moreEl = cell.querySelector<HTMLElement>('[data-nav-trigger="more"]');
+      const nameEl = cell.querySelector<HTMLElement>("[data-more-name-probe]");
+      const name = nameEl ? Math.ceil(nameEl.getBoundingClientRect().width) : 0;
+      const shownName = moreEl?.querySelector<HTMLElement>("[data-more-name]");
+      const more = moreEl ? Math.ceil(moreEl.getBoundingClientRect().width) - (shownName && shownName.getBoundingClientRect().width > 0 ? name + NAME_GAP : 0) : 0;
+      // Remote's own width (it never changes with the fit; it does change with text size and pointer type, which the observer sees).
+      let persistent = 0;
+      cell.querySelectorAll<HTMLElement>("[data-nav-persistent]").forEach((el) => { persistent += Math.ceil(el.getBoundingClientRect().width) + PERSISTENT_GAP; });
+      const avail = Math.floor(cell.getBoundingClientRect().width);
+      setMeasure((prev) => {
+        const next = { avail, widths, more: more || prev?.more || 0, name, persistent };
+        const same = prev && prev.avail === next.avail && prev.more === next.more && prev.name === next.name && prev.persistent === next.persistent && Object.keys(widths).length === Object.keys(prev.widths).length && Object.keys(widths).every((k) => prev.widths[k] === widths[k]);
+        return same ? prev : next;
+      });
+    };
+    const ro = new ResizeObserver(read);
+    ro.observe(cell);
+    cell.querySelectorAll("[data-nav-id], [data-nav-trigger], [data-more-name-probe], [data-nav-persistent]").forEach((el) => ro.observe(el));
+    let cancelled = false;
+    document.fonts?.ready.then(() => { if (!cancelled) read(); }).catch(() => {});
+    return () => { cancelled = true; ro.disconnect(); };
+  }, [barKey, haveAll, active]);
+
+  // Below md the name of a current tool that lives in More is shown beside More, so its width is reserved up front (deterministic: it
+  // depends only on which destination is current and whether that one is a pinned core link, never on the fit it feeds).
+  const reserveName = !!activeDest && !activeDest.external && !(activeDest.core && prefs.pinned.includes(activeDest.id));
+  const fit = useMemo(() => {
+    if (!haveAll || !measure) return null;
+    const optional = (id: DestinationId) => !destinationById(id).core;
+    return fitNav({
+      items: bar.map((d) => ({ id: d.id, width: measure.widths[d.id] ?? FALLBACK_WIDTH, optional: optional(d.id) })),
+      available: Math.max(0, measure.avail - GROUP_CHROME - measure.persistent),
+      gap: GAP,
+      moreWidth: (measure.more || 72) + (reserveName && measure.name ? measure.name + NAME_GAP : 0),
+      moreAlways: true,
+    });
+  }, [haveAll, measure, bar, reserveName]);
+
+  const compact = !!fit?.compact;
+  const visible = new Set<DestinationId>(fit && !fit.compact ? (fit.visible as DestinationId[]) : bar.map((d) => d.id));
+  const measuring = fit === null; // render everything, invisibly, until the first fit
+  // Remote (persistent) is never in More: it is always beside the group, so listing it again would be a duplicate link and focus stop.
+  const hiddenFromBar = DESTINATIONS.filter((d) => !d.persistent && (!visible.has(d.id) || d.external || !prefs.pinned.includes(d.id)));
+  const inMore = compact ? DESTINATIONS.filter((d) => !d.persistent) : hiddenFromBar;
+  const moreExternal = inMore.filter((d) => d.external);
+  const currentInMore = !!activeDest && !activeDest.external && !compact && inMore.some((d) => d.id === active);
 
   return (
-    <div className="flex items-center gap-2">
-      <div
-        className="hidden md:flex items-center flex-wrap gap-1 rounded-full border border-line-soft bg-card/50 p-1"
-        role="group"
-        aria-label="Navigate"
+    <div ref={cellRef} className="relative min-w-0 w-full" data-nav-mode={measuring ? "measuring" : compact ? "compact" : "bar"}>
+      {reserveName && activeDest && (
+        <span data-more-name-probe aria-hidden="true" className="pointer-events-none invisible absolute left-0 top-0 whitespace-nowrap text-console-meta font-medium md:hidden">· {activeDest.label}</span>
+      )}
+      <nav
+        aria-label="Event navigation"
+        className={cn("flex items-center gap-1.5", compact ? "w-full flex-wrap gap-y-1" : "w-fit max-w-full flex-nowrap", measuring && "invisible")}
       >
-        {TABS.map((tab) => (
-          <LinkButton
-            key={tab.id}
-            href={`/e/${eventId}${tab.path}`}
-            variant={active === tab.id ? "primary" : "ghost"}
-            size="sm"
-            className="rounded-full"
-            aria-current={active === tab.id ? "page" : undefined}
-          >
-            <tab.icon className="h-3.5 w-3.5" strokeWidth={2} />
-            <span>{tab.label}</span>
-          </LinkButton>
-        ))}
-      </div>
-
-      <div className="md:hidden">
-        <Popover
-          align="start"
-          trigger={({ open, toggle }) => (
-            <button
-              type="button"
-              onClick={toggle}
-              aria-haspopup="true"
-              aria-expanded={open}
-              aria-label={`Navigate — currently ${activeTab.label}`}
-              className="flex items-center gap-1.5 rounded-control border border-line-soft bg-card/50 px-2.5 py-1.5 text-console-sm text-primary hover:bg-card-hover transition-colors"
-            >
-              <activeTab.icon className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-              <span>{activeTab.label}</span>
-              <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 transition-transform", open && "rotate-180")} strokeWidth={2} />
-            </button>
-          )}
+        <div
+          data-nav-group
+          className={cn("flex items-center gap-1 flex-nowrap", compact ? "min-w-[min(100%,8rem)] flex-1" : "min-w-0 rounded-full border border-line-soft bg-card/50 p-1 [@media(max-height:780px)]:p-0.5")}
         >
-          <div className="min-w-[12rem]" role="menu" aria-label="Navigate">
-            {TABS.map((tab) => (
-              <LinkButton
-                key={tab.id}
-                href={`/e/${eventId}${tab.path}`}
-                variant="ghost"
-                size="sm"
-                className={cn("w-full justify-start rounded-none px-3", active === tab.id && "bg-card-hover text-primary")}
-                aria-current={active === tab.id ? "page" : undefined}
-              >
-                <tab.icon className="h-3.5 w-3.5" strokeWidth={2} />
-                <span>{tab.label}</span>
-              </LinkButton>
-            ))}
-            <div aria-hidden="true" className="h-px bg-line-soft my-1" />
-            <LinkButton
-              href={`/e/${eventId}/remote`}
-              target="_blank"
-              rel="noopener noreferrer"
-              variant="ghost"
-              size="sm"
-              className="w-full justify-start rounded-none px-3"
-            >
-              <Smartphone className="h-3.5 w-3.5" strokeWidth={2} />
-              <span>Remote</span>
-            </LinkButton>
+          {/* The links live in their own wrapper, which is simply empty in the compact form. The disclosure below is ONE element in
+              both forms, so an open menu (and the focus on its button) survives the bar becoming compact or growing back on resize. */}
+          <div data-nav-bar className="flex items-center gap-1 flex-nowrap">
+            {!compact &&
+              bar.map((d) => {
+                const shown = visible.has(d.id);
+                return (
+                  <div key={d.id} className={shown ? "contents" : "hidden"}>
+                    {/* display:none on the wrapper removes the link from layout AND the tab order once it has moved to More. */}
+                    <ItemLink d={d} eventId={eventId} active={active === d.id && shown} />
+                  </div>
+                );
+              })}
           </div>
-        </Popover>
-      </div>
-
-      <LinkButton
-        href={`/e/${eventId}/remote`}
-        target="_blank"
-        rel="noopener noreferrer"
-        variant="ghost"
-        size="sm"
-        aria-label="Remote"
-        title="Remote: one-handed mobile control"
-        className="hidden md:inline-flex"
-      >
-        <Smartphone className="h-3.5 w-3.5" strokeWidth={2} />
-        <span className="hidden lg:inline">Remote</span>
-      </LinkButton>
+          <div data-nav-more className={cn("min-w-0 max-w-full", compact && "w-full")}>
+            <Popover
+              align="start"
+              className="w-64"
+              rootClassName={cn("max-w-full", compact && "block w-full")}
+              trigger={({ open, toggle, popupId }) => (
+                <Button
+                  type="button"
+                  onClick={toggle}
+                  aria-expanded={open}
+                  aria-controls={popupId}
+                  data-nav-trigger={compact ? "compact" : "more"}
+                  data-current-tool={currentInMore ? active ?? undefined : undefined}
+                  title={compact ? "Navigate" : currentInMore && activeDest ? `More tools. Current tool: ${activeDest.label}` : "More tools"}
+                  variant={compact ? "secondary" : currentInMore ? "primary" : "ghost"}
+                  size="sm"
+                  className={cn("max-w-full", compact ? "w-full justify-between rounded-control" : "rounded-full")}
+                >
+                  {compact && activeDest && (() => { const I = DESTINATION_ICON[activeDest.id]; return <I className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />; })()}
+                  <span className={cn("min-w-0 truncate", compact && "flex-1 text-left")}>{compact ? (activeDest ? `Navigate: ${activeDest.label}` : "Navigate") : "More"}</span>
+                  {/* Below md the current tool is named where it is (the page heading is not shown there): More · Brief. Not a second selected state. */}
+                  {currentInMore && activeDest && <span data-more-name aria-hidden="true" className="min-w-0 truncate md:hidden">· {activeDest.label}</span>}
+                  <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 transition-transform", open && "rotate-180")} strokeWidth={2} aria-hidden="true" />
+                  {compact && activeDest && <span className="sr-only">{`, current page ${activeDest.label}`}</span>}
+                  {currentInMore && activeDest && <span className="sr-only">{`, current tool ${activeDest.label}`}</span>}
+                </Button>
+              )}
+            >
+              <p id={`${moreId}-h`} className="px-3 pb-1 pt-1.5 text-console-meta text-muted-2">{compact ? "Event navigation" : "Other tools"}</p>
+              <ul className="m-0 list-none p-0" aria-labelledby={`${moreId}-h`}>
+                {inMore.filter((d) => !d.external).map((d) => <li key={d.id}><ItemLink d={d} eventId={eventId} active={active === d.id} row /></li>)}
+                {moreExternal.length > 0 && <li aria-hidden="true" className="h-px bg-line-soft my-1" />}
+                {moreExternal.map((d) => <li key={d.id}><ItemLink d={d} eventId={eventId} active={false} row /></li>)}
+              </ul>
+            </Popover>
+          </div>
+        </div>
+        {/* Remote: always here, never pinned, never in More. Its URL is the event's own Remote page only; it carries no browsed Plan
+            session and opening it sends nothing to the live show (Remote reads, and asks for control only when the person presses). */}
+        {PERSISTENT.map((d) => (
+          <div key={d.id} data-nav-persistent={d.id} className="shrink-0">
+            <ItemLink d={d} eventId={eventId} active={false} standalone={compact ? "compact" : "bar"} />
+          </div>
+        ))}
+      </nav>
     </div>
   );
 }

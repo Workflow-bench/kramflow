@@ -34,7 +34,7 @@ export function DashboardInstrumentStrip({
             </span>
           </div>
         </div>
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-3 min-w-0">
           <div className="hidden sm:flex items-center gap-2 text-console-meta text-muted-2">
             <span className="truncate max-w-[12rem]">{email}</span>
             <span className="tnum" aria-hidden="true">

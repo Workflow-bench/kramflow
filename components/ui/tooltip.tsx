@@ -63,9 +63,9 @@ export function Tooltip({
           // cheapest version of the same material (backdrop-blur-md, and
           // bg-raised rather than bg-card) instead of paying the same
           // blur cost every time.
-          "pointer-events-none absolute left-1/2 -translate-x-1/2 z-50 whitespace-nowrap rounded-control bg-raised/90 backdrop-blur-md border border-line px-2 py-1 text-console-meta text-primary shadow-float transition-opacity duration-100",
+          "pointer-events-none absolute left-1/2 -translate-x-1/2 z-50 w-max max-w-[min(20rem,calc(100vw-2rem))] whitespace-normal text-center [overflow-wrap:anywhere] rounded-control bg-raised/90 backdrop-blur-md border border-line px-2 py-1 text-console-meta text-primary shadow-float transition-opacity duration-100",
           side === "bottom" ? "top-full mt-1.5" : "bottom-full mb-1.5",
-          visible ? "opacity-100" : "opacity-0"
+          visible ? "opacity-100" : "hidden" // not laid out while hidden: a long unbroken name can no longer widen the page (KF-068). aria-describedby still reads it.
         )}
       >
         {content}

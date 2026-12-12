@@ -29,6 +29,10 @@ const nextConfig: NextConfig = {
           // evidence from this header first (docs/audit-remediation/SECURITY_OPS_PLAN.md).
           // script-src keeps 'unsafe-inline' and 'unsafe-eval' because the Next.js
           // runtime needs them today; a nonce would need middleware changes.
+          // Enforced (release candidate): only directives that cannot affect how the app's own scripts, styles or data load.
+          // Stops other sites framing the app, plugin content, <base> hijack and forms posting off-site. The full policy below
+          // stays report-only until its evidence exists.
+          { key: "Content-Security-Policy", value: "frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" },
           {
             key: "Content-Security-Policy-Report-Only",
             value: [

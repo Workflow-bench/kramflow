@@ -1,19 +1,24 @@
 "use client";
 
+import { describeRowError } from "@/lib/import/row-error";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { replacedSessions, type ImportDone } from "@/lib/cue-sheet-import-result";
+import { importDestination } from "@/lib/import/destinations";
 import type { ParsedProgram, ParsedSession } from "@/lib/parse-cuesheet";
 import type { Session } from "@/lib/types";
+import { ImportAttemptCard } from "./import-attempt-card";
+import { useImportAttempt } from "./use-import-attempt";
 
 // Upload step of the cue-sheet import. Real requests go to /api/cue-sheet/upload
 // through `api`; the production-excluded import harness passes a synthetic one.
 export interface UploadApi {
-  post(url: string, body: FormData): Promise<Response>;
+  post(url: string, body: FormData, signal?: AbortSignal): Promise<Response>;
 }
 
 export const defaultUploadApi: UploadApi = {
-  post: (url, body) => fetch(url, { method: "POST", body }),
+  post: (url, body, signal) => fetch(url, { method: "POST", body, signal }),
 };
 
 export function UploadPanel({
@@ -21,21 +26,46 @@ export function UploadPanel({
   sessions,
   onDone,
   onCancel,
+  onLateSuccess,
+  onLeftUnresolved,
+  onBusyChange,
   api = defaultUploadApi,
 }: {
   eventId: string;
   sessions: Session[];
   onDone: (done: ImportDone) => void;
   onCancel: () => void;
+  /** An abandoned attempt turned out to have been applied: refresh, nothing else. */
+  onLateSuccess?: () => void;
+  /** The panel closed while an attempt was unresolved. */
+  onLeftUnresolved?: (text: string) => void;
+  /** True while an import attempt is sending or unresolved, so other import methods are held back. */
+  onBusyChange?: (busy: boolean) => void;
   api?: UploadApi;
 }) {
   const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<{ sessions: ParsedSession[]; programs: ParsedProgram[]; errors: { index: number; name: string; errors: string[] }[] } | null>(null);
+  const [preview, setPreview] = useState<{ sessions: ParsedSession[]; programs: ParsedProgram[]; errors: { index: number; name: string; errors: string[]; fields?: string[] }[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // After an unresolved attempt is abandoned, importing again is a NEW import that replaces what the
+  // destination holds right now; the operator acknowledges that again.
+  const [freshAck, setFreshAck] = useState<{ required: boolean; given: boolean }>({ required: false, given: false });
+
+  const { attempt, state: attemptState, locked } = useImportAttempt({
+    eventId,
+    // The request body is the frozen copy of the file handed over at begin(); this only transports it.
+    post: async (_json, signal, raw) => {
+      const res = await api.post("/api/cue-sheet/upload", raw as FormData, signal);
+      return { status: res.status, text: await res.text() }; // the same deadline covers the body
+    },
+    onDone,
+    onLateSuccess,
+    onLeftUnresolved,
+    onBusyChange,
+  });
 
   async function handlePreview() {
-    if (!file) return;
+    if (!file || busy || locked) return;
     setBusy(true);
     setError(null);
     try {
@@ -43,32 +73,42 @@ export function UploadPanel({
       body.append("file", file);
       body.append("eventId", eventId);
       const res = await api.post("/api/cue-sheet/upload?dryRun=1", body);
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? "Failed to parse file");
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || !Array.isArray(data.sessions) || !Array.isArray(data.programs) || !Array.isArray(data.errors)) {
+        setError((data && typeof data.error === "string" && data.error) || "Failed to parse file");
         return;
       }
       setPreview(data);
+      setFreshAck({ required: false, given: false });
+    } catch {
+      // A preview writes nothing, so trying again is safe.
+      setError("Couldn't reach the server to read the file. Nothing was changed. Try again.");
     } finally {
       setBusy(false);
     }
   }
 
+  // Freeze the file's bytes and the reviewed rows, then hand them to the controller. The file is read
+  // once here; nothing the operator does afterwards can change what is sent.
   async function handleConfirm() {
-    if (!file) return;
+    if (!file || !preview || busy || locked) return;
+    if (freshAck.required && !freshAck.given) return;
     setBusy(true);
     setError(null);
     try {
-      const body = new FormData();
-      body.append("file", file);
-      body.append("eventId", eventId);
-      const res = await api.post("/api/cue-sheet/upload", body);
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? "Failed to import");
-        return;
-      }
-      onDone({ sessionIds: data.sessionIds ?? {}, sessions: preview?.sessions ?? [], programs: preview?.programs ?? [] });
+      const bytes = await file.arrayBuffer();
+      const frozen = new FormData();
+      frozen.append("file", new File([bytes], file.name, { type: file.type }));
+      frozen.append("eventId", eventId);
+      attempt.begin({
+        eventId,
+        sheet: { sessions: preview.sessions, partitions: [], programs: preview.programs },
+        raw: frozen,
+        destination: importDestination(preview.sessions, sessions),
+      });
+      setFreshAck({ required: false, given: false });
+    } catch {
+      setError("Couldn't read the file again to import it. Nothing was sent. Choose the file again.");
     } finally {
       setBusy(false);
     }
@@ -106,6 +146,7 @@ export function UploadPanel({
       <input
         type="file"
         accept=".xlsx"
+        disabled={locked}
         onChange={(e) => {
           setFile(e.target.files?.[0] ?? null);
           setPreview(null);
@@ -160,9 +201,7 @@ export function UploadPanel({
           {preview.errors.length > 0 && (
             <ul className="text-console-meta text-status-red flex flex-col gap-1 max-h-40 overflow-y-auto">
               {preview.errors.map((e) => (
-                <li key={e.index}>
-                  Row {e.index + 1} ({e.name || "untitled"}): {e.errors.join(", ")}
-                </li>
+                <li key={e.index}>{describeRowError(e)}</li>
               ))}
             </ul>
           )}
@@ -207,14 +246,40 @@ export function UploadPanel({
             ))}
           </div>
 
-          <div className="flex items-center gap-3">
-            <Button variant="primary" onClick={handleConfirm} disabled={preview.errors.length > 0} loading={busy}>
-              Confirm import
-            </Button>
-            <Button variant="ghost" onClick={onCancel} disabled={busy}>
-              Cancel
-            </Button>
-          </div>
+          {freshAck.required && (
+            <Checkbox
+              checked={freshAck.given}
+              onChange={(given) => setFreshAck({ required: true, given })}
+              label={
+                sessionVerdicts && sessionVerdicts.some((v) => v.replaces)
+                  ? `I understand this is a new import and replaces what ${sessionVerdicts.filter((v) => v.replaces).length === 1 ? "that session holds" : "those sessions hold"} right now.`
+                  : "I understand this is a new import, separate from the one I stopped tracking."
+              }
+            />
+          )}
+
+          <ImportAttemptCard
+            state={attemptState}
+            eventId={eventId}
+            lockedWhat="The file and the preview"
+            onCheck={() => void attempt.reconcile()}
+            onStopTracking={() => {
+              attempt.abandon();
+              setFreshAck({ required: true, given: false });
+            }}
+            onDismissNotice={attempt.dismissNotice}
+          />
+
+          {!locked && (
+            <div className="flex items-center gap-3">
+              <Button variant="primary" onClick={handleConfirm} disabled={preview.errors.length > 0 || (freshAck.required && !freshAck.given)} loading={busy}>
+                Confirm import
+              </Button>
+              <Button variant="ghost" onClick={onCancel} disabled={busy}>
+                Cancel
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </div>

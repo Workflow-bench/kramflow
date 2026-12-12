@@ -97,7 +97,14 @@ export async function POST(request: Request) {
     );
   }
 
-  const { data: event, error } = await admin.from("events").insert({ owner_id: user.id, name }).select("*").single();
+  // KF-023: the account's default clock format is COPIED into a new event (the zone is inherited live instead, while the event has none). Read failures or a
+  // missing table just mean no default: the event is created as it always was.
+  let newEvent: Record<string, unknown> = { owner_id: user.id, name };
+  const defaults = await admin.from("account_defaults").select("defaults").eq("owner_user_id", user.id).maybeSingle();
+  const tf = (defaults.data as { defaults?: { timeFormat?: unknown } } | null)?.defaults?.timeFormat;
+  if (!defaults.error && (tf === "12h" || tf === "24h")) newEvent = { ...newEvent, time_format: tf };
+  let { data: event, error } = await admin.from("events").insert(newEvent).select("*").single();
+  if (error && "time_format" in newEvent) ({ data: event, error } = await admin.from("events").insert({ owner_id: user.id, name }).select("*").single()); // the column isn't there yet
   if (error || !event) {
     return NextResponse.json({ ok: false, error: error?.message ?? "Failed to create event" }, { status: 500 });
   }

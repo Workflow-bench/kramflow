@@ -6,6 +6,7 @@
 // mapping, per docs/DATA_MODEL.md's original column-by-header-text approach.
 
 import * as XLSX from "xlsx";
+import { isExportInfoSheet } from "@/lib/export/info-sheet";
 import { XLSX_READ_OPTIONS, rowsLimitMessage, workbookLimitViolation, MAX_ROWS_PER_SHEET } from "./xlsx-limits";
 import { inspectXlsxArchive } from "./xlsx-archive";
 
@@ -351,7 +352,8 @@ export function parseCueSheet(buffer: Buffer | ArrayBuffer): ParsedCueSheet {
   const partitions: ParsedPartition[] = [];
   const programs: ParsedProgram[] = [];
 
-  wb.SheetNames.forEach((name, i) => {
+  // A KramFlow export carries one extra worksheet of provenance; it is not a session.
+  wb.SheetNames.filter((n) => !isExportInfoSheet(n, wb.Sheets[n])).forEach((name, i) => {
     const { session, partitions: sessionPartitions, programs: sessionPrograms } = parseSheet(name, wb.Sheets[name], i);
     sessions.push(session);
     partitions.push(...sessionPartitions);

@@ -12,6 +12,7 @@ Used across TV, operator, and auth surfaces. No knowledge of program/session dat
 | `Input` | Single-line text/number input, dark background, focus ring. |
 | `Card` | A simple padded, rounded surface. Used sparingly — most of the app avoids "card soup" in favor of spacing and dividers (see `docs/DESIGN_SYSTEM.md`). |
 | `Badge` | Small status pill. `tone`: `green` / `blue` / `orange` / `red` / `muted`. |
+| `SectionNavigation` | Secondary navigation for the sections of one screen (Settings): plain list from `md`, one-line chooser below; same row states as the EventNav popup, no marker bar. Not `EventNav`, tabs or `Select`. See [`SECTION_NAVIGATION.md`](./SECTION_NAVIGATION.md). |
 
 ## `components/tv/` — shared TV display primitives
 

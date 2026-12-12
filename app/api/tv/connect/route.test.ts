@@ -61,6 +61,14 @@ describe("POST /api/tv/connect", () => {
     expect(resolveShareLinkByTvCode).not.toHaveBeenCalled();
   });
 
+  it("refuses without any lookup when the attempt could not be counted (limiter store unavailable)", async () => {
+    reserveAttempt.mockResolvedValue({ allowed: true, retryAfterSeconds: 0, unavailable: true });
+    const res = await POST(new Request("http://x", { method: "POST", body: JSON.stringify({ code: "482731" }) }));
+    expect(res.status).toBe(503);
+    expect(resolveShareLinkByTvCode).not.toHaveBeenCalled();
+    expect(refundAttempt).not.toHaveBeenCalled();
+  });
+
   it("does not put the submitted code in the response on failure", async () => {
     resolveShareLinkByTvCode.mockResolvedValue({ ok: false, reason: "not_found" });
     const res = await post({ code: "482731" });

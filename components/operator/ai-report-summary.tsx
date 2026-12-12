@@ -5,7 +5,9 @@ import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { computeSessionTimingReport } from "@/lib/timing";
 import type { LiveState, Session } from "@/lib/types";
+import { useEventTimezone } from "@/lib/event-context";
 import { useAiEnabled } from "@/lib/use-ai-enabled";
+import { AiAvailabilityNote } from "./ai-availability-note";
 
 interface Narrative {
   headline: string;
@@ -31,6 +33,7 @@ export function AiReportSummary({
   state: LiveState;
 }) {
   const enabled = useAiEnabled();
+  const tz = useEventTimezone();
   const [narrative, setNarrative] = useState<Narrative | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +42,7 @@ export function AiReportSummary({
   const payload = useMemo(
     () =>
       sessions
-        .map((session) => ({ session, report: computeSessionTimingReport(session, state) }))
+        .map((session) => ({ session, report: computeSessionTimingReport(session, state, tz) }))
         .filter(({ report }) => report.actualStart !== null)
         .map(({ session, report }) => ({
           label: `${session.dayLabel} • ${session.sessionLabel}`,
@@ -56,10 +59,10 @@ export function AiReportSummary({
             exception: i.exception,
           })),
         })),
-    [sessions, state]
+    [sessions, state, tz]
   );
 
-  if (!enabled) return null;
+  if (!enabled) return <AiAvailabilityNote what="The AI summary" light className="mt-6" />;
 
   async function run() {
     if (busyRef.current || payload.length === 0) return;

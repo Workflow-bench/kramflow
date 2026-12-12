@@ -9,10 +9,10 @@ import type { EventRole } from "@/lib/event-context";
 import { useDisplayTimer, useDisplayClock } from "@/lib/display-engine/use-display-timer";
 import { useDisplayCommands } from "@/lib/display-engine/use-display-commands";
 import { deriveProgress, deriveAutoTimerInput, deriveStageStatus } from "@/lib/display-engine/live-progress";
-import { useTimeSync } from "@/lib/display-engine/use-time-sync";
 import { useFullscreen } from "@/lib/display-engine/use-fullscreen";
 import { TIMER_COLORS } from "@/lib/display-engine/colors";
 import { DisplayShell } from "@/components/display-engine/display-shell";
+import { OutputReadinessStrip } from "@/components/display-engine/output-readiness-strip";
 import { HoldScreen } from "@/components/display-engine/hold-screen";
 import { BroadcastOverlay } from "@/components/display-engine/broadcast-overlay";
 import { TestMessageOverlay } from "@/components/display-engine/test-message-overlay";
@@ -50,7 +50,7 @@ export default function GreenRoomDisplayClient({
 }
 
 function GreenRoomDisplayInner({ token, eventId }: { token?: string; eventId?: string }) {
-  const { sessions, liveState: appState, connectionStatus, lastUpdatedAt, eventName, loading, accessError } = useDisplayView({
+  const { sessions, liveState: appState, connectionStatus, lastUpdatedAt, output, readiness, eventName, loading, accessError } = useDisplayView({
     token,
     eventId,
     displayType: "green-room",
@@ -58,7 +58,6 @@ function GreenRoomDisplayInner({ token, eventId }: { token?: string; eventId?: s
   const session = getSessionById(sessions, appState.activeSessionId);
   const { state: engine } = useDisplayEngine();
 
-  const { offsetMs } = useTimeSync();
   const fullscreen = useFullscreen();
 
   const live = session ? getLive(session, appState) : null;
@@ -72,8 +71,8 @@ function GreenRoomDisplayInner({ token, eventId }: { token?: string; eventId?: s
   );
 
   const autoInput = deriveAutoTimerInput(live, progress, appState.pausedAt);
-  const timer = useDisplayTimer(autoInput, offsetMs);
-  const clockLabel = useDisplayClock(offsetMs);
+  const timer = useDisplayTimer(autoInput);
+  const clockLabel = useDisplayClock();
   const color = TIMER_COLORS[timer.colorState];
 
   const stageStatus = deriveStageStatus(live, appState.pausedAt);
@@ -92,14 +91,14 @@ function GreenRoomDisplayInner({ token, eventId }: { token?: string; eventId?: s
 
   if (loading) {
     return (
-      <DisplayShell connectionStatus={connectionStatus} lastUpdatedAt={lastUpdatedAt}>
+      <DisplayShell connectionStatus={connectionStatus} lastUpdatedAt={lastUpdatedAt} output={output}>
         <LoadingState title="Loading…" />
       </DisplayShell>
     );
   }
 
   return (
-    <DisplayShell connectionStatus={connectionStatus} lastUpdatedAt={lastUpdatedAt}>
+    <DisplayShell connectionStatus={connectionStatus} lastUpdatedAt={lastUpdatedAt} output={output}>
       <HoldScreen hold={engine.hold} />
       {display && <BroadcastOverlay displayId={display.id} displayType="green-room" />}
       <TestMessageOverlay message={testMessage} />
@@ -159,15 +158,19 @@ function GreenRoomDisplayInner({ token, eventId }: { token?: string; eventId?: s
                     {timer.isOverrun ? `+${timer.label}` : timer.label}
                   </p>
                   <p className="text-caption uppercase tracking-wide text-muted-2 mt-2">
-                    {timer.isOverrun ? "over, counting down until called" : "remaining, counting down until called"}
+                    {appState.pausedAt
+                      ? "Paused · clock stopped"
+                      : timer.isOverrun
+                        ? "Over time · wrap up"
+                        : "Remaining · clock running"}
                   </p>
                 </>
               )}
 
-              {live && (
+              {live && effectiveNotes(appState, live) && (
                 <div className="mt-8 pt-6 border-t border-white/10 max-w-lg">
                   <p className="text-caption uppercase tracking-wide text-muted-2">Operator Notes</p>
-                  <p className="text-body text-muted mt-2">{effectiveNotes(appState, live) || "No notes"}</p>
+                  <p className="text-body text-muted mt-2">{effectiveNotes(appState, live)}</p>
                 </div>
               )}
             </div>
@@ -210,8 +213,9 @@ function GreenRoomDisplayInner({ token, eventId }: { token?: string; eventId?: s
             </div>
           </div>
 
+          <div className="mt-auto pt-6"><OutputReadinessStrip readiness={readiness} connectionStatus={connectionStatus} lastUpdatedAt={lastUpdatedAt} /></div>
           {session && (
-            <div className="flex items-center justify-between text-caption text-muted-2 tabular-nums mt-auto pt-6">
+            <div className="flex items-center justify-between text-caption text-muted-2 tabular-nums pt-6">
               <span>Queue Position</span>
               <span>
                 {Math.min(currentOrder ?? 0, total)} / {total}
