@@ -47,6 +47,7 @@ describe("prepared migrations are additive (KF-263)", () => {
     "20261209090000_event_delete_transfer_safety.sql",
     "20261210090000_release_access_hardening.sql",
     "20261211090000_import_cue_sheet_safeupdate.sql",
+    "20261212090000_release_enablement_reconcile.sql", // 2026-12 release: re-applies two later hardening rules after the older feature files land on hosted
     ]);
   });
   it.each(files)("%s drops no table, column or schema, and truncates nothing", (f) => {
