@@ -2,7 +2,7 @@
 // METHOD:CANCEL for a removed call. Times are written in UTC with Z (no floating or guessed zones), and the description names the event time zone in words.
 // A calendar file is DELIVERED by being downloaded or attached; nothing here claims it was accepted: acceptance stays the person's answer in the app (call.respond).
 export interface CallEntry { assignmentId: string; eventId: string; title: string; startIso: string; endIso: string | null; location: string | null; callVersion: number; cancelled?: boolean; eventZone?: string | null; role?: string }
-const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/;/g, "\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
 const stamp = (iso: string) => new Date(iso).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
 /** RFC 5545 line folding at 75 octets, continuing lines with one space. */
 export function fold(line: string): string {

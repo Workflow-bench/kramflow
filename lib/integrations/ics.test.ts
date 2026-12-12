@@ -10,7 +10,7 @@ describe("buildIcs (KF-307)", () => {
     expect(s).toContain("DTEND:20261101T100000Z");
     expect(s).toContain(`UID:${uidFor(call())}`);
     expect(s).toContain("SUMMARY:Camera 1\\, call");
-    expect(s).toContain("LOCATION:Stage door\; north");
+    expect(s).toContain("LOCATION:Stage door\\; north"); // RFC 5545 TEXT: a semicolon is escaped as backslash-semicolon
     expect(s).toContain("not an acceptance");
     expect(s).toContain("Event time zone: Europe/London");
     expect(s.split("\r\n").every((l) => l.length <= 75)).toBe(true);
@@ -34,7 +34,7 @@ describe("buildIcs (KF-307)", () => {
     expect(buildIcs([call({ endIso: null })], { nowIso: now })).toContain("DTEND:20261101T083000Z");
     expect(buildIcs([call({ endIso: "2026-11-01T07:00:00Z" })], { nowIso: now })).toContain("DTEND:20261101T083000Z");
     expect(buildIcs([call({ startIso: "garbage" })], { nowIso: now })).not.toContain("BEGIN:VEVENT");
-    expect(buildIcs([call({ eventZone: null })], { nowIso: now })).toContain("no time zone set; this time is in UTC");
+    expect(buildIcs([call({ eventZone: null })], { nowIso: now })).toContain("no time zone set\\; this time is in UTC");
   });
   it("a midnight-crossing call keeps UTC instants, and folding never splits a multi-byte character", () => {
     expect(buildIcs([call({ startIso: "2026-11-01T23:30:00Z", endIso: "2026-11-02T01:00:00Z" })], { nowIso: now })).toContain("DTEND:20261102T010000Z");
