@@ -1,11 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Button } from "./button";
 import { Input } from "./input";
 import { isTopmostOverlay, popOverlay, pushOverlay } from "./overlay-stack";
 import { useDialogFocus } from "./use-dialog-focus";
+
+// Overlay registration and the Escape listener are installed with the dialog's DOM (see use-dialog-focus.ts: the commit-to-effect gap).
+const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 // The one confirmation dialog used everywhere a single click would
 // otherwise mutate shared/live state with no review step. Guardrail weight
@@ -96,13 +99,13 @@ export function ConfirmDialog({
 
   const [overlayId] = useState(() => Symbol("confirm-dialog"));
 
-  useEffect(() => {
+  useIsoLayoutEffect(() => {
     if (!open) return;
     pushOverlay(overlayId);
     return () => popOverlay(overlayId);
   }, [open, overlayId]);
 
-  useEffect(() => {
+  useIsoLayoutEffect(() => {
     if (!open) return;
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape" && !loading && isTopmostOverlay(overlayId)) onCancel();

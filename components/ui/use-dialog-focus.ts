@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
+
+// Layout effect, not a passive one (2026-12, the "commit-to-effect" gap): a dialog opened by a NON-discrete update (a timer, a
+// resolved fetch) was on screen before passive effects ran, so for that window focus stayed on the control behind it, the page
+// behind was not inert and Escape had no listener — a key could act on the page behind the dialog. Layout effects run in the same
+// task as the DOM commit, before the browser handles another event. (useEffect on the server, where there is no layout.)
+const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -147,7 +153,7 @@ function restoreFocusAfterClose(container: HTMLElement, trigger: Element | null)
 export function useDialogFocus(open: boolean, containerRef: React.RefObject<HTMLElement | null>) {
   const triggerRef = useRef<Element | null>(null);
 
-  useEffect(() => {
+  useIsoLayoutEffect(() => {
     if (!open) return;
     triggerRef.current = document.activeElement;
 

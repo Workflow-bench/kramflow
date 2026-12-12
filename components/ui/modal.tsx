@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { X } from "lucide-react";
 import { Button } from "./button";
 import { cn } from "@/lib/utils";
 import { isTopmostOverlay, popOverlay, pushOverlay } from "./overlay-stack";
 import { useDialogFocus } from "./use-dialog-focus";
+
+// Overlay registration and the Escape listener are installed with the dialog's DOM (see use-dialog-focus.ts: the commit-to-effect gap).
+const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 // The generic modal shell — same backdrop/entrance/escape/click-outside
 // conventions as ConfirmDialog, generalized for arbitrary content instead
@@ -55,13 +58,13 @@ export function Modal({
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogFocus(open, dialogRef);
 
-  useEffect(() => {
+  useIsoLayoutEffect(() => {
     if (!open) return;
     pushOverlay(overlayId);
     return () => popOverlay(overlayId);
   }, [open, overlayId]);
 
-  useEffect(() => {
+  useIsoLayoutEffect(() => {
     if (!open) return;
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape" && isTopmostOverlay(overlayId)) onClose();
