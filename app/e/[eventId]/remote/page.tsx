@@ -746,7 +746,7 @@ export default function RemotePage() {
                 aria-label={next_ ? `Next cue: ${next_.title}` : "Next cue"}
               >
                 <span>Next cue</span>
-                {next_ && <span className={`text-console-sm font-normal opacity-75 px-4 line-clamp-2 ${WRAP}`}>{next_.title}</span>}
+                {next_ && <span className={`text-console-sm font-normal opacity-75 px-4 line-clamp-2 overflow-x-visible! overflow-y-clip! ${WRAP}`}>{next_.title}</span>}
               </BigActionButton>
             </MaybeTooltip>
 
