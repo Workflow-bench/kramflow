@@ -1,0 +1,25 @@
+name: PR81 after screenshots
+on:
+  push:
+    branches: ["diag/**"]
+permissions:
+  contents: read
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Repaired layouts
+        run: |
+          files="qa/my-call/my-call qa/nav/navigation qa/nav/run-layout qa/remote/remote.mounted qa/coordinate/coordinate qa/nav/shared-04-12"
+          DIAG_OUT=diag-out/fallback npx vitest run --config qa/_diag/vitest.shots.config.mjs $files --maxWorkers=2 --testTimeout=90000
+          QA_FONT=inter DIAG_OUT=diag-out/inter npx vitest run --config qa/_diag/vitest.shots.config.mjs $files --maxWorkers=2 --testTimeout=90000
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: shots, path: diag-out/, retention-days: 7 }
