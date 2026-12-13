@@ -692,6 +692,9 @@ describe("Readiness, mounted", () => {
     }
     // Back with the question already open does not stack a second one
     await page.goBack();
+    // Press the second Back only once the question is up. Sent earlier, it can reach the browser before the browser has recorded
+    // the re-pushed entry; it then steps two entries, leaves the page, and no popstate reaches the app (a platform limit).
+    await expect(ASK(page)).toBeVisible();
     await page.goBack();
     await expect(ASK(page)).toHaveCount(1);
     expect(page.url()).toBe(url);

@@ -107,7 +107,7 @@ export function EventShellHeader({
             stays on the navigation's line instead of wrapping (small screens, large text). md and up: display:contents hands each its
             own grid area; the navigation's column keeps at least Remote's width (7.5rem), because the auto page column is sized first. */}
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 [grid-area:bar] md:contents">
-          <div className="order-2 flex shrink-0 items-center gap-x-2 text-console-meta text-muted-2 md:order-none md:justify-self-end md:[grid-area:stat]">
+          <div className="order-2 flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1 text-console-meta text-muted-2 md:shrink-0 md:flex-nowrap md:order-none md:justify-self-end md:[grid-area:stat]">
             <ConnectionBadge status={connectionStatus} variant="console" quiet />
             {clockSlot ?? <ShellClock />}
           </div>

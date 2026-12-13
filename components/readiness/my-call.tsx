@@ -245,7 +245,7 @@ function OtherCall({ c, a, detail, clock, canAct, paused, busy, result, respond 
       <p className={`text-console-sm text-primary ${WRAP}`}>{c.role}{c.department ? ` · ${c.department}` : ""}</p>
       <p className={`text-console-meta text-muted ${WRAP}`}>{whenLabel(c.callTime, clock)} · {c.callLocation ?? "place not set"}</p>
       <p className={`text-console-meta text-muted-2 ${WRAP}`}>Release: {whenLabel(c.releaseTime, clock)}</p>
-      <div className="flex flex-wrap items-center gap-2"><Badge tone={c.state === "acknowledged" ? "green" : c.state === "declined" ? "red" : "orange"}>{CALL_LABEL[c.state]}</Badge></div>
+      <div className="flex flex-wrap items-center gap-2"><Badge className="min-w-0 max-w-full [overflow-wrap:anywhere]" tone={c.state === "acknowledged" ? "green" : c.state === "declined" ? "red" : "orange"}>{CALL_LABEL[c.state]}</Badge></div>
       {c.change && <p role="status" className={`text-console-meta text-status-orange ${WRAP}`} data-change>{c.change}</p>}
       {detail && <ul className={`text-console-meta text-muted ${WRAP}`} data-change-detail>{detail.changes.map((x) => <li key={x} className={WRAP}>{x}</li>)}<li className="text-primary">{detail.reackRequired ? "Please acknowledge the new call." : "No new acknowledgement is needed."}</li></ul>}
       {c.responseOwed && <p className={`text-console-meta text-accent ${WRAP}`} data-response-owed={c.responseOwed}>Needed from you: {c.responseOwed === "accept" ? "accept or decline" : "acknowledge this call"}.</p>}
@@ -268,7 +268,7 @@ function NextCallCard({ eventId, n, a, clock, canAct, paused, busy, result, resp
       <p className={`text-console-sm text-muted ${WRAP}`}>Release: {whenLabel(n.releaseTime, clock)}</p>
       {n.change && <p role="status" className={`text-console-sm text-status-orange ${WRAP}`} data-change>{n.change}</p>}
       {detail && <ul className={`text-console-sm text-muted ${WRAP}`} data-change-detail>{detail.changes.map((c) => <li key={c} className={WRAP}>{c}</li>)}<li className="text-primary">{detail.reackRequired ? "Please acknowledge the new call." : "No new acknowledgement is needed."}</li></ul>}
-      <div className="flex items-center gap-2 flex-wrap"><Badge tone={n.state === "acknowledged" ? "green" : n.state === "declined" ? "red" : "orange"}>{CALL_LABEL[n.state]}</Badge></div>
+      <div className="flex items-center gap-2 flex-wrap"><Badge className="min-w-0 max-w-full [overflow-wrap:anywhere]" tone={n.state === "acknowledged" ? "green" : n.state === "declined" ? "red" : "orange"}>{CALL_LABEL[n.state]}</Badge></div>
       <a className={`text-console-meta underline text-muted ${WRAP}`} href={`/api/events/${encodeURIComponent(eventId)}/me/calendar`} data-calendar>Add my calls to a calendar (.ics). This doesn&apos;t accept them.</a>
       {needed && n.responseOwed && <p className={`text-console-sm text-accent ${WRAP}`} data-response-owed={n.responseOwed}>Needed from you: {n.responseOwed === "accept" ? "accept or decline" : "acknowledge this call"}.</p>}
       <CallActions n={n} a={a} canAct={canAct} paused={paused} busy={busy} respond={respond} size="lg" />

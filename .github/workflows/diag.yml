@@ -23,8 +23,8 @@ jobs:
         run: |
           mkdir -p diag-out/stress
           worker() {
-            for i in $(seq 1 8); do
-              for c in history; do
+            for i in $(seq 1 20); do
+              for c in offline history; do
                 if [ $c = offline ]; then f=qa/p2-r1/records-r2; t="offline: the note is kept"; else f=qa/readiness/readiness.mounted; t="browser Back and Forward"; fi
                 rc=0; DIAG_RUN=$1-$i DIAG_OUT=diag-out/stress/$c npx vitest run --config qa/_diag/vitest.diag.config.mjs $f -t "$t" --testTimeout=90000 > diag-out/stress/$c-$1-$i.log 2>&1 || rc=$?
                 echo "$c worker=$1 round=$i exit=$rc" >> diag-out/timing-summary.txt

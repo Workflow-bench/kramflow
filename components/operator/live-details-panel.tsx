@@ -119,7 +119,7 @@ export function LiveDetailsPanel({
               className={cn(
                 // Smaller clock on short screens (≤700px tall) to keep the
                 // transport above the fold; still the largest text in view.
-                "text-console-headline [@media(max-height:700px)]:text-[3rem] [@media(max-height:700px)]:leading-none tabular-nums transition-colors duration-200",
+                "min-w-0 [overflow-wrap:anywhere] text-console-headline [@media(max-height:700px)]:text-[3rem] [@media(max-height:700px)]:leading-none tabular-nums transition-colors duration-200",
                 severity === "overrun" ? "text-status-red" : severity === "approaching" ? "text-status-orange" : "text-primary"
               )}
             >

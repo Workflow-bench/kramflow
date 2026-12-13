@@ -119,7 +119,7 @@ export function SectionNavigation<Id extends string>({
                 aria-controls={isOpen ? popupId : undefined}
                 aria-label={`${context} section — currently ${current.label}`}
                 className={cn(
-                  "inline-flex min-h-9 max-w-full items-center gap-2 rounded-control border border-line bg-raised px-3.5 py-2 text-left text-console-sm [@media(pointer:coarse)]:min-h-11",
+                  "inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-control border border-line bg-raised px-3 py-2 sm:gap-2 sm:px-3.5 text-left text-console-sm [@media(pointer:coarse)]:min-h-11",
                   "transition-colors duration-[110ms] hover:border-white/20 hover:bg-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-background",
                   current.tone === "danger" ? "text-status-red" : "text-primary"
                 )}

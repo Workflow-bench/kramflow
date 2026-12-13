@@ -726,7 +726,6 @@ describe("R08: containment and reachability", () => {
           all.push(...(await geometry(p, false)).bad.map((x) => `unresolved: ${x}`));
           await shot(p, `remote-${w0}x${h0}${big ? "-200" : ""}`);
         }
-        if (all.length && (globalThis as any).__dumpPage) await (globalThis as any).__dumpPage(p, `remote-r08-${Date.now()}`);
         await p.close();
       }
       expect(all).toEqual([]);
