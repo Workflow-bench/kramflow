@@ -1,0 +1,33 @@
+name: PR81 diagnostics
+on:
+  push:
+    branches: ["diag/**"]
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Environment
+        run: |
+          mkdir -p diag-out
+          { cat /etc/os-release | head -3; nproc; node -v; npx playwright --version; for f in sans-serif serif monospace ui-sans-serif system-ui; do echo "$f -> $(fc-match "$f")"; done; fc-list : family | sort -u | head -40; } | tee diag-out/environment.txt
+      - name: Layout failures
+        env: { DIAG_OUT: diag-out/layout }
+        run: npx vitest run --config qa/_diag/vitest.diag.config.mjs qa/my-call/my-call qa/nav/navigation qa/nav/remote-direct qa/nav/run-layout qa/remote/remote --maxWorkers=1 --testTimeout=90000 2>&1 | tee diag-out/layout.log || true
+      - name: Timing cases, repeated serially
+        run: |
+          for i in $(seq 1 12); do
+            rc=0; DIAG_RUN=$i DIAG_OUT=diag-out/offline npx vitest run --config qa/_diag/vitest.diag.config.mjs qa/p2-r1/records-r2 -t "offline: the note is kept" --testTimeout=60000 > diag-out/offline-$i.log 2>&1 || rc=$?; echo "offline run $i exit=$rc" | tee -a diag-out/timing-summary.txt
+            rc=0; DIAG_RUN=$i DIAG_OUT=diag-out/history npx vitest run --config qa/_diag/vitest.diag.config.mjs qa/readiness/readiness.mounted -t "browser Back and Forward" --testTimeout=60000 > diag-out/history-$i.log 2>&1 || rc=$?; echo "history run $i exit=$rc" | tee -a diag-out/timing-summary.txt
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: diag, path: diag-out/, retention-days: 7 }
