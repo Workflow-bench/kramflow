@@ -5,6 +5,8 @@ export default defineConfig({
   test: {
     environment: "node",
     globalSetup: ["./qa/require-browser.ts"],
+    // Mounted suites render the platform's system font unless QA_FONT picks one (qa/fonts/README.md).
+    setupFiles: process.env.QA_FONT ? ["./qa/fonts/font-setup.ts"] : [],
     include: ["**/*.test.ts"],
     exclude: ["node_modules", "e2e/**"],
   },

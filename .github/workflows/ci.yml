@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  ci:
+  unit-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -141,3 +141,34 @@ jobs:
       - name: No unexpected skips
         if: ${{ !cancelled() }}
         run: node scripts/ci/assert-skips.mjs "$RUNNER_TEMP/vitest-browser.json"
+
+      # The step above renders the runner's fallback font. These layout suites run again with Inter, the face users see.
+      - name: Layout suites with the app's font
+        if: ${{ !cancelled() }}
+        env:
+          QA_REQUIRE_BROWSER: "1"
+          QA_FONT: inter
+        run: >-
+          npx vitest run qa/fonts/font qa/my-call/my-call.mounted qa/nav/navigation.mounted qa/nav/remote-direct.mounted
+          qa/nav/run-layout.mounted qa/remote/remote.mounted --maxWorkers=3 --testTimeout=60000
+          --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/vitest-inter.json"
+
+      - name: No unexpected skips (app font)
+        if: ${{ !cancelled() }}
+        run: node scripts/ci/assert-skips.mjs "$RUNNER_TEMP/vitest-inter.json"
+
+  # Branch protection requires the check named `ci`. It succeeds only when both jobs above succeeded: a failed, cancelled
+  # or skipped job fails it.
+  ci:
+    needs: [unit-e2e, browser]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require unit, E2E and browser jobs
+        env:
+          UNIT_E2E: ${{ needs.unit-e2e.result }}
+          BROWSER: ${{ needs.browser.result }}
+        run: |
+          echo "unit-e2e=$UNIT_E2E browser=$BROWSER"
+          test "$UNIT_E2E" = success && test "$BROWSER" = success
