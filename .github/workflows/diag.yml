@@ -19,15 +19,22 @@ jobs:
         run: |
           mkdir -p diag-out
           { cat /etc/os-release | head -3; nproc; node -v; npx playwright --version; for f in sans-serif serif monospace ui-sans-serif system-ui; do echo "$f -> $(fc-match "$f")"; done; fc-list : family | sort -u | head -40; } | tee diag-out/environment.txt
-      - name: Layout failures
-        env: { DIAG_OUT: diag-out/layout }
-        run: npx vitest run --config qa/_diag/vitest.diag.config.mjs qa/my-call/my-call qa/nav/navigation qa/nav/remote-direct qa/nav/run-layout qa/remote/remote --maxWorkers=1 --testTimeout=90000 2>&1 | tee diag-out/layout.log || true
-      - name: Timing cases, repeated serially
+      - name: Timing cases under load (4 runners in parallel, 20 rounds each)
         run: |
-          for i in $(seq 1 12); do
-            rc=0; DIAG_RUN=$i DIAG_OUT=diag-out/offline npx vitest run --config qa/_diag/vitest.diag.config.mjs qa/p2-r1/records-r2 -t "offline: the note is kept" --testTimeout=60000 > diag-out/offline-$i.log 2>&1 || rc=$?; echo "offline run $i exit=$rc" | tee -a diag-out/timing-summary.txt
-            rc=0; DIAG_RUN=$i DIAG_OUT=diag-out/history npx vitest run --config qa/_diag/vitest.diag.config.mjs qa/readiness/readiness.mounted -t "browser Back and Forward" --testTimeout=60000 > diag-out/history-$i.log 2>&1 || rc=$?; echo "history run $i exit=$rc" | tee -a diag-out/timing-summary.txt
-          done
+          mkdir -p diag-out/stress
+          worker() {
+            for i in $(seq 1 20); do
+              for c in offline history; do
+                if [ $c = offline ]; then f=qa/p2-r1/records-r2; t="offline: the note is kept"; else f=qa/readiness/readiness.mounted; t="browser Back and Forward"; fi
+                rc=0; DIAG_RUN=$1-$i DIAG_OUT=diag-out/stress/$c npx vitest run --config qa/_diag/vitest.diag.config.mjs $f -t "$t" --testTimeout=90000 > diag-out/stress/$c-$1-$i.log 2>&1 || rc=$?
+                echo "$c worker=$1 round=$i exit=$rc" >> diag-out/timing-summary.txt
+                if [ $rc = 0 ]; then rm diag-out/stress/$c-$1-$i.log; fi
+              done
+            done
+          }
+          for w in 1 2 3 4; do worker $w & done; wait
+          echo "runs=$(wc -l < diag-out/timing-summary.txt) failed=$(grep -vc 'exit=0' diag-out/timing-summary.txt || true)"
+          grep -v 'exit=0' diag-out/timing-summary.txt || true
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: diag, path: diag-out/, retention-days: 7 }
