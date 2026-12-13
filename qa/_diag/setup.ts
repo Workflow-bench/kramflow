@@ -7,15 +7,16 @@ const OUT = process.env.DIAG_OUT ?? "diag-out";
 mkdirSync(OUT, { recursive: true });
 const browsers: Browser[] = [];
 const TIMELINE = `(() => {
-  const tl = (window.__tl = []); const at = () => Math.round(performance.now());
-  const log = (m) => { tl.push(at() + " " + m); if (tl.length > 600) tl.shift(); };
+  const raw = Storage.prototype.setItem; const doc = Math.random().toString(36).slice(2, 6); const at = () => Math.round(performance.timeOrigin + performance.now()) % 1000000;
+  const log = (m) => { try { const t = JSON.parse(sessionStorage.getItem("__tl") || "[]"); t.push(at() + " [" + doc + "] " + m); raw.call(sessionStorage, "__tl", JSON.stringify(t.slice(-200))); } catch {} };
+  for (const e of ["pagehide", "beforeunload", "pageshow"]) addEventListener(e, () => log(e + " onLine=" + navigator.onLine), true);
   log("doc onLine=" + navigator.onLine + " len=" + history.length);
   for (const e of ["online", "offline"]) addEventListener(e, () => log("event:" + e + " onLine=" + navigator.onLine), true);
   addEventListener("popstate", (e) => log("popstate state=" + JSON.stringify(e.state) + " len=" + history.length), true);
   for (const m of ["pushState", "replaceState", "back", "forward", "go"]) { const o = history[m].bind(history); history[m] = (...a) => { log("history." + m + " " + JSON.stringify(a[0] ?? null)); return o(...a); }; }
   addEventListener("keydown", (e) => log("key " + e.key), true);
   addEventListener("focusin", (e) => log("focus " + e.target.tagName + " " + (e.target.getAttribute?.("aria-label") || e.target.textContent || "").trim().slice(0, 30)), true);
-  const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (/queue/i.test(k)) log("store queue " + (String(v).match(/"state":"(\\w+)"/g) || []).join(",")); return set.call(this, k, v); };
+  Storage.prototype.setItem = function (k, v) { if (/queue/i.test(k)) log("store queue " + (String(v).match(/"state":"(\\w+)"/g) || []).join(",") + " onLine=" + navigator.onLine + " via " + String(new Error().stack).split("\\n").slice(2, 7).map((l) => l.trim().split(" ")[1]).join("<")); return raw.call(this, k, v); };
   const f = window.fetch; window.fetch = function (u, o) { log("fetch " + ((o && o.method) || "GET") + " " + String(u).slice(0, 80) + " onLine=" + navigator.onLine); return f.apply(this, arguments).then((r) => { log("fetch-ok " + r.status); return r; }, (e) => { log("fetch-fail " + e.message); throw e; }); };
   new MutationObserver(() => { const n = document.querySelectorAll("[role=dialog],[role=alertdialog]"); const s = [...n].map((d) => d.getAttribute("role")).join("+"); if (s !== window.__dlg) { window.__dlg = s; log("dialogs [" + s + "]"); } }).observe(document, { childList: true, subtree: true });
 })();`;
@@ -40,7 +41,7 @@ export async function dumpPage(p: Page, tag: string) {
     const clipped = all.filter((e) => { const s = getComputedStyle(e); return s.overflowX !== "visible" && e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1; });
     const card = all.filter((e) => { const c = e.closest("[data-next-call],[data-other-call],[data-briefing]"); return c && c !== e && e.getBoundingClientRect().right > c.getBoundingClientRect().right + 1; });
     return { vw, vh: innerHeight, docW: document.documentElement.scrollWidth, rootFont: getComputedStyle(document.documentElement).fontSize, bodyFont: getComputedStyle(document.body).fontFamily, ua: navigator.userAgent,
-      past: past.slice(0, 40).map((e) => ({ ...desc(e), chain: [e.parentElement, e.parentElement?.parentElement].filter(Boolean).map((x) => desc(x as Element)) })), clipped: clipped.slice(0, 20).map(desc), outsideCard: card.slice(0, 10).map((e) => ({ ...desc(e), card: desc(e.closest("[data-next-call],[data-other-call],[data-briefing]")!) })), timeline: (window as unknown as { __tl?: string[] }).__tl ?? [] };
+      past: past.slice(0, 40).map((e) => ({ ...desc(e), chain: [e.parentElement, e.parentElement?.parentElement].filter(Boolean).map((x) => desc(x as Element)) })), clipped: clipped.slice(0, 20).map(desc), outsideCard: card.slice(0, 10).map((e) => ({ ...desc(e), card: desc(e.closest("[data-next-call],[data-other-call],[data-briefing]")!) })), timeline: JSON.parse(sessionStorage.getItem("__tl") || "[]") as string[] };
   });
   let fonts: unknown = null;
   try {
