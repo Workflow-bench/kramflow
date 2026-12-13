@@ -6,9 +6,11 @@ import { afterEach } from "vitest";
 const OUT = process.env.DIAG_OUT ?? "diag-out";
 mkdirSync(OUT, { recursive: true });
 const browsers: Browser[] = [];
+const events: string[] = [];
+const watch = (p: Page) => { p.on("console", (m) => { if (m.text().startsWith("TL ")) events.push(m.text()); }); p.on("framenavigated", (f) => { if (f === p.mainFrame()) events.push("NODE navigated " + f.url().slice(0, 60)); }); return p; };
 const TIMELINE = `(() => {
   const raw = Storage.prototype.setItem; const doc = Math.random().toString(36).slice(2, 6); const at = () => Math.round(performance.timeOrigin + performance.now()) % 1000000;
-  const log = (m) => { try { const t = JSON.parse(sessionStorage.getItem("__tl") || "[]"); t.push(at() + " [" + doc + "] " + m); raw.call(sessionStorage, "__tl", JSON.stringify(t.slice(-200))); } catch {} };
+  const log = (m) => { try { const t = JSON.parse(sessionStorage.getItem("__tl") || "[]"); t.push(at() + " [" + doc + "] " + m); raw.call(sessionStorage, "__tl", JSON.stringify(t.slice(-200))); } catch {} const ua = navigator.userActivation; console.debug("TL " + at() + " [" + doc + "] " + m + " | act=" + (ua ? +ua.isActive + "/" + +ua.hasBeenActive : "?") + " len=" + history.length + " st=" + JSON.stringify(history.state && history.state.kfCueEditor || null) + " " + location.href.slice(0, 40)); };
   for (const e of ["pagehide", "beforeunload", "pageshow"]) addEventListener(e, () => log(e + " onLine=" + navigator.onLine), true);
   log("doc onLine=" + navigator.onLine + " len=" + history.length);
   for (const e of ["online", "offline"]) addEventListener(e, () => log("event:" + e + " onLine=" + navigator.onLine), true);
@@ -26,9 +28,9 @@ chromium.launch = (async (o = {}) => {
   const b = await launch(o);
   browsers.push(b);
   const nc = b.newContext.bind(b);
-  b.newContext = async (opts) => { const c = await nc(opts); await c.addInitScript(TIMELINE); return c; };
+  b.newContext = async (opts) => { const c = await nc(opts); await c.addInitScript(TIMELINE); const n = c.newPage.bind(c); c.newPage = async () => watch(await n()); return c; };
   const np = b.newPage.bind(b);
-  b.newPage = async (opts) => { const p = await np(opts); await p.addInitScript(TIMELINE); return p; };
+  b.newPage = async (opts) => { const p = await np(opts); await p.addInitScript(TIMELINE); return watch(p); };
   return b;
 }) as typeof chromium.launch;
 
@@ -62,5 +64,6 @@ let n = 0;
 afterEach(async (ctx) => {
   if (ctx.task.result?.state !== "fail") return;
   const name = ctx.task.name.replace(/[^a-z0-9]+/gi, "-").slice(0, 60);
+  writeFileSync(`${OUT}/${name}-${process.env.DIAG_RUN ?? "0"}-events.txt`, events.slice(-120).join("\n"));
   for (const b of browsers) for (const c of b.isConnected() ? b.contexts() : []) for (const p of c.pages()) await dumpPage(p, `${name}-${process.env.DIAG_RUN ?? "0"}-${n++}`).catch(() => {});
 });
