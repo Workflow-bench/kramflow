@@ -670,7 +670,7 @@ export default function RemotePage() {
       />
 
       {/* Main focus: current + next, huge countdown. The page scrolls as a whole (no hidden overflow); the thumb zone below stays pinned and scrolls inside itself if it cannot fit. */}
-      <div className="flex-1 flex flex-col items-center px-4 sm:px-6 text-center py-4 min-h-[30dvh]" style={{ justifyContent: "safe center" }}>
+      <div className="flex-1 flex flex-col items-center px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] text-center py-4 min-h-[30dvh]" style={{ justifyContent: "safe center" }}>
         {currentOrder === null ? (
           <p className="text-body text-muted">Not started</p>
         ) : isFinished ? (
@@ -690,7 +690,10 @@ export default function RemotePage() {
               const isLong = clockLabel.length > 6;
               return (
                 <div className="mt-8 w-full max-w-xs">
-                  <CountdownText remainingSeconds={countdown.remainingSeconds} isOverrun={countdown.isOverrun} size={isLong ? "var(--text-title)" : "var(--text-hero)"} className={cn(isLong ? "text-title" : "text-hero", countdown.isOverrun ? "text-status-red" : "text-primary")} />
+                  {/* The figure may use the page's side padding: with enlarged text on a narrow phone the column is what limits it. */}
+                  <div className="-mx-[min(1rem,4vw)]">
+                    <CountdownText remainingSeconds={countdown.remainingSeconds} isOverrun={countdown.isOverrun} size={isLong ? "var(--text-title)" : "var(--text-hero)"} className={cn(isLong ? "text-title" : "text-hero", countdown.isOverrun ? "text-status-red" : "text-primary")} />
+                  </div>
                   <div className="mt-4">
                     <ProgressBar fraction={countdown.fraction} tone={state.pausedAt ? "orange" : countdown.isOverrun ? "red" : "green"} />
                   </div>
