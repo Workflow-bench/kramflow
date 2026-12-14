@@ -17,8 +17,6 @@ describe("countdownLines", () => {
   it("sizes by the widest line", () => {
     expect(countdownEms(["+48d", "09:31:32"])).toBeCloseTo(6 * 0.66 + 2 * 0.34);
   });
-<<<<<<< HEAD
-=======
   it("loses nothing: every line set adds back to the whole seconds, either side of the boundary and of each day", () => {
     const seconds = (lines: string[]) => {
       const days = lines.length === 2 ? Number(lines[0].replace(/[+d]/g, "")) : 0;
@@ -33,5 +31,4 @@ describe("countdownLines", () => {
       }
     }
   });
->>>>>>> 25a051bb2b522be1ab294ddcfa85d6a733bd2346
 });

@@ -87,8 +87,6 @@ for (const zoom of [100, 200]) {
     }, 120_000);
   });
 }
-<<<<<<< HEAD
-=======
 
 // A figure that merely fits is not enough: enlarging the text must enlarge the countdown, or at the least never shrink it.
 describe("countdown: enlarged text enlarges the figure", () => {
@@ -121,4 +119,3 @@ describe("countdown: enlarged text enlarges the figure", () => {
     }, 240_000);
   }
 });
->>>>>>> 25a051bb2b522be1ab294ddcfa85d6a733bd2346

@@ -690,14 +690,10 @@ export default function RemotePage() {
               const isLong = clockLabel.length > 6;
               return (
                 <div className="mt-8 w-full max-w-xs">
-<<<<<<< HEAD
-                  <CountdownText remainingSeconds={countdown.remainingSeconds} isOverrun={countdown.isOverrun} size={isLong ? "var(--text-title)" : "var(--text-hero)"} className={cn(isLong ? "text-title" : "text-hero", countdown.isOverrun ? "text-status-red" : "text-primary")} />
-=======
                   {/* The figure may use the page's side padding: with enlarged text on a narrow phone the column is what limits it. */}
                   <div className="-mx-[min(1rem,4vw)]">
                     <CountdownText remainingSeconds={countdown.remainingSeconds} isOverrun={countdown.isOverrun} size={isLong ? "var(--text-title)" : "var(--text-hero)"} className={cn(isLong ? "text-title" : "text-hero", countdown.isOverrun ? "text-status-red" : "text-primary")} />
                   </div>
->>>>>>> 25a051bb2b522be1ab294ddcfa85d6a733bd2346
                   <div className="mt-4">
                     <ProgressBar fraction={countdown.fraction} tone={state.pausedAt ? "orange" : countdown.isOverrun ? "red" : "green"} />
                   </div>
