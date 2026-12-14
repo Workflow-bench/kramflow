@@ -196,10 +196,10 @@ export function EventNav() {
                   title={compact ? "Navigate" : currentInMore && activeDest ? `More tools. Current tool: ${activeDest.label}` : "More tools"}
                   variant={compact ? "secondary" : currentInMore ? "primary" : "ghost"}
                   size="sm"
-                  className={cn("max-w-full", compact ? "w-full justify-between rounded-control" : "rounded-full")}
+                  className={cn("max-w-full", compact ? "h-auto min-h-8 w-full justify-between whitespace-normal rounded-control py-1" : "rounded-full")}
                 >
                   {compact && activeDest && (() => { const I = DESTINATION_ICON[activeDest.id]; return <I className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />; })()}
-                  <span className={cn("min-w-0 truncate", compact && "flex-1 text-left")}>{compact ? (activeDest ? `Navigate: ${activeDest.label}` : "Navigate") : "More"}</span>
+                  <span className={cn("min-w-0", compact ? "flex-1 text-left [overflow-wrap:break-word]" : "truncate")}>{compact ? (activeDest ? `Navigate: ${activeDest.label}` : "Navigate") : "More"}</span>
                   {/* Below md the current tool is named where it is (the page heading is not shown there): More · Brief. Not a second selected state. */}
                   {currentInMore && activeDest && <span data-more-name aria-hidden="true" className="min-w-0 truncate md:hidden">· {activeDest.label}</span>}
                   <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 transition-transform", open && "rotate-180")} strokeWidth={2} aria-hidden="true" />

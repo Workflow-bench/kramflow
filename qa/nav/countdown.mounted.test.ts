@@ -87,3 +87,38 @@ for (const zoom of [100, 200]) {
     }, 120_000);
   });
 }
+<<<<<<< HEAD
+=======
+
+// A figure that merely fits is not enough: enlarging the text must enlarge the countdown, or at the least never shrink it.
+describe("countdown: enlarged text enlarges the figure", () => {
+  for (const surface of ["Run", "Remote"] as const) {
+    it(`${surface}: larger at 200% than at 100%, and 150% in between, at 320, 390, 1024 and 1280`, async (ctx) => {
+      if (SKIP(ctx)) return;
+      const bad: string[] = [];
+      for (const width of [320, 390, 1024, 1280]) for (const [name, ago] of Object.entries(AGO)) {
+        const sizes: number[] = [];
+        let filled = 0; // how much of its column the widest line takes at 100%
+        for (const zoom of [100, 150, 200]) {
+          const page = await open(surface === "Run" ? run : remote, live(ago), width, zoom);
+          await expect(page.locator("[data-countdown]")).toBeVisible();
+          await page.waitForTimeout(300);
+          const figure = await page.locator("[data-countdown]").evaluate((p) => {
+            const r = document.createRange(); r.selectNodeContents(p);
+            return { size: parseFloat(getComputedStyle(p).fontSize), filled: Math.max(...[...r.getClientRects()].map((x) => x.width)) / p.parentElement!.getBoundingClientRect().width };
+          });
+          sizes.push(figure.size);
+          if (zoom === 100) filled = figure.filled;
+          await page.close();
+        }
+        const [at100, at150, at200] = sizes;
+        // A figure that already fills its column at 100% cannot grow; it still must not shrink. Every other one grows.
+        // 0.97: beside the desktop side panel a column can lose a few pixels between 150% and 200% (65px to 64px).
+        const grows = filled > 0.85 ? 0.99 : 1.1;
+        if (at150 < at100 * grows || at200 < at100 * grows || at200 < at150 * 0.97) bad.push(`${width} ${name}: ${sizes.map((n) => n.toFixed(1)).join(" / ")}px`);
+      }
+      expect(bad).toEqual([]);
+    }, 240_000);
+  }
+});
+>>>>>>> 25a051bb2b522be1ab294ddcfa85d6a733bd2346

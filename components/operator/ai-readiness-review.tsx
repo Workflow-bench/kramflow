@@ -87,7 +87,7 @@ export function AiReadinessReview({ sessionId }: { sessionId: string }) {
       </div>
 
       {shown && (
-        <div className="rounded-panel border border-line-soft px-3 py-2.5 flex flex-col gap-2" data-ai-review>
+        <div className="rounded-panel border border-line-soft px-fit-3 py-2.5 flex flex-col gap-2" data-ai-review>
           <section aria-label="Found by the rules" data-rule-findings>
             <h3 className="text-console-label uppercase tracking-wide text-muted-2">Found by the rules</h3>
             {shown.ruleFindings.length === 0 ? <p className="text-console-sm text-muted">The rules found nothing to flag. That is only as complete as the cue sheet.</p> : (

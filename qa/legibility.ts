@@ -21,6 +21,12 @@ export const brokenWords = (page: Page) => page.evaluate(() => {
   return found;
 });
 
+<<<<<<< HEAD
+=======
+/** Which of the named words are drawn on more than one line. */
+export const splitOf = async (page: Page, words: string[]) => (await brokenWords(page)).filter((w) => words.includes(w));
+
+>>>>>>> 25a051bb2b522be1ab294ddcfa85d6a733bd2346
 /** The large countdown figures on the page, and every way one is split or cut. */
 export const countdownState = (page: Page) => page.evaluate(() => {
   const figures = [...document.querySelectorAll<HTMLElement>("p")].filter((p) => /^\s*\+?(\d+d\s*)?\d{1,4}(:\d\d)+\s*$/.test(p.textContent ?? "") && p.getBoundingClientRect().width > 0 && parseFloat(getComputedStyle(p).fontSize) >= 40);

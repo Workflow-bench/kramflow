@@ -66,7 +66,7 @@ export function EventShellHeader({
   }
 
   return (
-    <header data-shell-header data-shell-density={rich ? "rich" : "plain"} className="relative z-40 shrink-0 glass-chrome border-b border-line-soft">
+    <header data-shell-header data-shell-density={rich ? "rich" : "plain"} className="@container relative z-40 shrink-0 glass-chrome border-b border-line-soft">
       <a
         href="#event-workspace"
         onClick={skip}
@@ -76,10 +76,15 @@ export function EventShellHeader({
       </a>
       <div
         className={cn(
-          "grid items-center gap-x-3 gap-y-1 px-4 py-2 sm:px-6 xl:px-12 [@media(max-height:780px)]:py-1",
+          "grid items-center gap-x-3 gap-y-1 px-fit-4 py-2 sm:px-6 xl:px-12 [@media(max-height:780px)]:py-1",
           rich
             ? "grid-cols-[minmax(0,1fr)_auto] [grid-template-areas:'ident_acct'_'page_page'_'bar_bar']"
             : "grid-cols-[minmax(0,1fr)_auto] [grid-template-areas:'ident_acct'_'bar_bar']",
+          // Enlarged text on a phone (the query is in rem, so it follows the reader's text size): the event takes a whole row, so
+          // its name keeps whole words beside neither Account nor anything else.
+          rich
+            ? "@max-[15rem]:[grid-template-areas:'acct_acct'_'ident_ident'_'page_page'_'bar_bar']"
+            : "@max-[15rem]:[grid-template-areas:'acct_acct'_'ident_ident'_'bar_bar']",
           "md:grid-cols-[minmax(7.5rem,auto)_minmax(0,1fr)_auto_auto] md:[grid-template-areas:'ident_title_stat_acct'_'nav_nav_page_page'] md:gap-y-1 md:[@media(max-height:780px)]:gap-y-0.5"
         )}
       >
@@ -103,7 +108,7 @@ export function EventShellHeader({
         )}
 
         {/* Phones: the navigation and the status share one row, and the status drops below it when the navigation would be left with
-            less than 15.5rem: room for the compact "Navigate: X" disclosure (8rem, its label truncates) AND the persistent Remote link beside it, so Remote
+            less than 15.5rem: room for the compact "Navigate: X" disclosure (8rem, its label wraps) AND the persistent Remote link beside it, so Remote
             stays on the navigation's line instead of wrapping (small screens, large text). md and up: display:contents hands each its
             own grid area; the navigation's column keeps at least Remote's width (7.5rem), because the auto page column is sized first. */}
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 [grid-area:bar] md:contents">

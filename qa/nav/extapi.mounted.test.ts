@@ -5,6 +5,7 @@ import { type Browser, type Page } from "playwright-core";
 import { expect } from "@playwright/test";
 import { afterAll, beforeAll, describe, it, vi } from "vitest";
 import { prepare, STUBS, type Prepared } from "../run-authority/build";
+import { splitOf } from "../legibility";
 
 vi.setConfig({ testTimeout: 60_000 });
 // Settings 07: External API through the REAL Settings page, section switcher, workspace hook, shared mutation lifecycle and leave guard. The outside world (list, create, rename, rotate, revoke and every failure) is scripted in
@@ -297,6 +298,7 @@ describe("External API workspace (mounted)", () => {
       const p = await open({ longLabel: true }, { width: 320, height: 800 });
       await expect(card(p).locator("[data-credential-label]")).toContainText("_END");
       const over = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(await splitOf(p, ["troubleshooting"]), "words kept whole").toEqual([]);
       expect(over).toBeLessThanOrEqual(0);
       await close(p);
     });

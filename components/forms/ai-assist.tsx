@@ -82,7 +82,7 @@ function BriefFacts({ eventId }: { eventId: string }) {
     setNote(res.message);
   }
   return (
-    <details className="rounded-panel border border-line-soft px-3 py-2" data-brief-facts>
+    <details className="rounded-panel border border-line-soft px-fit-3 py-2" data-brief-facts>
       <summary className="cursor-pointer text-console-sm text-primary">Read a brief into facts to check (optional)</summary>
       <div className="mt-2 flex flex-col gap-2">
         <p className="text-console-meta text-muted-2">Paste an event brief. The AI lists only what the text says, with the exact words it came from. Nothing is saved until you tick a fact, check its value and confirm.</p>
@@ -132,7 +132,7 @@ function MappingHelp({ eventId }: { eventId: string }) {
     if (r.ok) setAns(r.data); else setErr(r.text);
   }
   return (
-    <details className="rounded-panel border border-line-soft px-3 py-2" data-mapping-help>
+    <details className="rounded-panel border border-line-soft px-fit-3 py-2" data-mapping-help>
       <summary className="cursor-pointer text-console-sm text-primary">Suggest how my spreadsheet&apos;s columns map (optional)</summary>
       <div className="mt-2 flex flex-col gap-2">
         <p className="text-console-meta text-muted-2">Paste the header row and a few rows of your sheet. The AI proposes where each column goes. Phone numbers and emails are removed before anything is sent. Nothing is imported: you confirm each column, then use the import&apos;s own column step.</p>

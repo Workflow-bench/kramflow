@@ -24,8 +24,8 @@ jobs:
           mkdir -p diag-out/stress
           worker() {
             for i in $(seq 1 20); do
-              for c in offline history; do
-                if [ $c = offline ]; then f=qa/p2-r1/records-r2; t="offline: the note is kept"; else f=qa/readiness/readiness.mounted; t="browser Back and Forward"; fi
+              for c in offline history backguard; do
+                case $c in offline) f=qa/p2-r1/records-r2; t="offline: the note is kept";; history) f=qa/readiness/readiness.mounted; t="browser Back and Forward";; backguard) f=qa/remote/back-guard; t="Remote";; esac
                 rc=0; DIAG_RUN=$1-$i DIAG_OUT=diag-out/stress/$c npx vitest run --config qa/_diag/vitest.diag.config.mjs $f -t "$t" --testTimeout=90000 > diag-out/stress/$c-$1-$i.log 2>&1 || rc=$?
                 echo "$c worker=$1 round=$i exit=$rc" >> diag-out/timing-summary.txt
                 if [ $rc = 0 ]; then rm diag-out/stress/$c-$1-$i.log; fi

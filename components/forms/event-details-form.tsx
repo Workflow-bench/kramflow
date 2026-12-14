@@ -154,7 +154,7 @@ function Conflict({ current, mine, openedFrom, onServer, onMine }: { current: De
   const was = toDraft(openedFrom);
   const rows = (Object.keys(FIELD_LABEL) as (keyof DetailsDraft)[]).filter((k) => mine[k] !== cur[k]);
   return (
-    <div role="alert" className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 flex flex-col gap-3" data-details-conflict>
+    <div role="alert" className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 flex flex-col gap-3" data-details-conflict>
       <div>
         <p className="text-console-sm text-status-orange">These event details were changed somewhere else after you opened them. Nothing was saved, and your text is kept here.</p>
         <p className="text-console-meta text-muted-2 mt-1">Fields you changed are marked Yours; the others only changed elsewhere. Choose what to keep.</p>

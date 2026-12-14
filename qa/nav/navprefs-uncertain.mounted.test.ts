@@ -7,6 +7,7 @@ import { type Browser, type Page } from "playwright-core";
 import { expect } from "@playwright/test";
 import { afterAll, beforeAll, describe, it, vi } from "vitest";
 import { prepare, STUBS, type Prepared } from "../run-authority/build";
+import { splitOf } from "../legibility";
 
 vi.setConfig({ testTimeout: 180_000 });
 // Settings 11 R1: a Save whose result could not be verified, through the REAL shared sign-out question and leave guard. Real Settings page, Navigation workspace, work-risk registry and AuthProvider (qa/nav/navprefs-signout-entry.tsx);
@@ -252,6 +253,7 @@ describe("R1 an unconfirmed Save stays unconfirmed", () => {
         return { left: r.left, right: r.right, overflow: el.scrollWidth - el.clientWidth, vw: document.documentElement.clientWidth, buttons };
       });
       expect(m.buttons.length, label).toBe(3); expect(m.overflow, label).toBeLessThanOrEqual(1); expect(m.right, label).toBeLessThanOrEqual(m.vw + 1); expect(m.left, label).toBeGreaterThanOrEqual(-1);
+      expect(await splitOf(p, ["Coordinate", "Departments", "acknowledgements,"]), "words kept whole").toEqual([]);
       for (const b of m.buttons) { expect(b.h, label).toBeGreaterThanOrEqual(43.5); expect(b.r, label).toBeLessThanOrEqual(m.right + 1); expect(b.l, label).toBeGreaterThanOrEqual(m.left - 1); expect(b.clipped, label).toBeLessThanOrEqual(1); }
       if ((size.width === 320 && scale === 200) || (size.width === 1200 && scale === 100)) { await review(p).scrollIntoViewIfNeeded(); await p.screenshot({ path: path.join(process.env.R1_SHOTS ?? prepared.dir, `unconfirmed-${label}.png`) }); }
       await context.close();
