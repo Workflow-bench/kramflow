@@ -3,6 +3,7 @@ import { SITE_ORIGIN } from "@/lib/site-origin";
 import { Inter, IBM_Plex_Mono, Archivo, Noto_Sans_Gujarati } from "next/font/google";
 import { ToastProvider } from "@/components/ui/toast";
 import { MotionPreferences } from "@/components/motion-preferences";
+import { HistoryGate } from "@/components/history-gate";
 import "./globals.css";
 
 const inter = Inter({
@@ -120,6 +121,7 @@ export default function RootLayout({
           as sitting at its containing block's top rather than clamping to
           the scrollport. */}
       <body className="min-h-full flex flex-col overflow-x-clip bg-background text-primary">
+        <HistoryGate />
         <MotionPreferences>
           <ToastProvider>{children}</ToastProvider>
         </MotionPreferences>
