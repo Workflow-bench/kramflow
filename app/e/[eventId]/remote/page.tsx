@@ -1,5 +1,6 @@
 "use client";
 
+import { CountdownText } from "@/components/ui/countdown-text";
 import { useEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
@@ -674,7 +675,7 @@ export default function RemotePage() {
               const isLong = clockLabel.length > 6;
               return (
                 <div className="mt-8 w-full max-w-xs">
-                  <p className={cn("tabular-nums", isLong ? "text-title" : "text-hero", countdown.isOverrun ? "text-status-red" : "text-primary")}>{clockLabel}</p>
+                  <CountdownText remainingSeconds={countdown.remainingSeconds} isOverrun={countdown.isOverrun} size={isLong ? "var(--text-title)" : "var(--text-hero)"} className={cn(isLong ? "text-title" : "text-hero", countdown.isOverrun ? "text-status-red" : "text-primary")} />
                   <div className="mt-4">
                     <ProgressBar fraction={countdown.fraction} tone={state.pausedAt ? "orange" : countdown.isOverrun ? "red" : "green"} />
                   </div>
