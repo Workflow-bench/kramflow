@@ -16,8 +16,9 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - name: Repaired layouts
+        env: { COUNTDOWN_SHOTS_DIR: "${{ github.workspace }}/diag-out/countdown" }
         run: |
-          files="qa/my-call/my-call qa/nav/navigation qa/nav/run-layout qa/remote/remote.mounted qa/coordinate/coordinate qa/nav/shared-04-12"
+          files="qa/my-call/my-call qa/nav/navigation qa/nav/run-layout qa/remote/remote.mounted qa/coordinate/coordinate qa/nav/shared-04-12 qa/nav/session-switch qa/nav/dialog-titles qa/nav/countdown"
           DIAG_OUT=diag-out/fallback npx vitest run --config qa/_diag/vitest.shots.config.mjs $files --maxWorkers=2 --testTimeout=90000
           QA_FONT=inter DIAG_OUT=diag-out/inter npx vitest run --config qa/_diag/vitest.shots.config.mjs $files --maxWorkers=2 --testTimeout=90000
       - uses: actions/upload-artifact@v7

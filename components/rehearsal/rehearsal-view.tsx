@@ -1,5 +1,6 @@
 "use client";
 
+import { CountdownText } from "@/components/ui/countdown-text";
 import { useEffect, useMemo, useState } from "react";
 import { clearRun, EMPTY_RUN_STATE, usePersistedRun } from "@/components/rehearsal/persisted-run";
 import { cueFingerprint, runMatchesSession } from "@/lib/rehearsal-run";
@@ -8,7 +9,6 @@ import { FlaskConical, ArrowLeft, Play, Pause, ChevronLeft, ChevronRight, Square
 import { getLive, getNext, getOnDeck, type LiveState, type Session, type Alert as AlertType, type AlertSeverity } from "@/lib/types";
 import { useLocalCountdown } from "@/lib/use-countdown";
 import { countdownSeverity } from "@/lib/timing";
-import { formatClock } from "@/lib/display-engine/use-display-timer";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FormField } from "@/components/ui/form-field";
@@ -368,15 +368,15 @@ export function RehearsalView({ eventId, sessions, onExit }: { eventId: string; 
                   const severity = countdownSeverity(countdown.remainingSeconds, countdown.isOverrun);
                   return (
                     <div className="mt-6">
-                      <p
+                      <CountdownText
+                        remainingSeconds={countdown.remainingSeconds}
+                        isOverrun={countdown.isOverrun}
+                        size="var(--text-console-headline)"
                         className={cn(
-                          "text-console-headline tabular-nums transition-colors duration-200",
+                          "text-console-headline transition-colors duration-200",
                           severity === "overrun" ? "text-status-red" : severity === "approaching" ? "text-status-orange" : "text-primary"
                         )}
-                      >
-                        {countdown.isOverrun ? "+" : ""}
-                        {formatClock(countdown.remainingSeconds)}
-                      </p>
+                      />
                       <div className="mt-3">
                         <ProgressBar
                           fraction={countdown.fraction}

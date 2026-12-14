@@ -26,7 +26,8 @@ import { parseMe, type MeData } from "@/components/readiness/my-call-parse";
 // Everything loaded, cached, answered or pending belongs to ONE signed-in account on ONE event: the inner view is keyed by both, so a different account or event starts from nothing,
 // an answer still on its way is ignored, and no old call is ever drawn under another event.
 const WRAP = "min-w-0 max-w-full [overflow-wrap:anywhere]";
-const WRAP_BTN = "h-auto min-h-11 max-w-full whitespace-normal py-2 text-left [overflow-wrap:anywhere]";
+// break-word (not anywhere): a button stays as wide as its longest word, so a pair stacks instead of splitting the words.
+const WRAP_BTN = "h-auto min-h-11 max-w-full grow whitespace-normal py-2 [overflow-wrap:break-word] sm:grow-0";
 type St =
   | { phase: "loading" }
   | { phase: "disabled" }
@@ -42,8 +43,8 @@ export function MyCall() {
   const identity = useSessionIdentity();
   const connection = useConnectionStatus();
   const shell = <EventShellHeader title="My call" connectionStatus={connection} />;
-  if (identity === undefined) return <main className="min-h-screen bg-background flex flex-col">{shell}<div className="mx-auto w-full max-w-xl px-4 py-5"><LoadingState title="Checking who is signed in…" /></div></main>;
-  if (identity === null) return <main className="min-h-screen bg-background flex flex-col">{shell}<div className="mx-auto w-full max-w-xl px-4 py-5"><ErrorState title="Sign in to see your call" body="Nothing is shown or kept on this device while nobody is signed in." /></div></main>;
+  if (identity === undefined) return <main className="min-h-screen bg-background flex flex-col">{shell}<div className="mx-auto w-full max-w-xl px-[min(1rem,5vw)] py-5"><LoadingState title="Checking who is signed in…" /></div></main>;
+  if (identity === null) return <main className="min-h-screen bg-background flex flex-col">{shell}<div className="mx-auto w-full max-w-xl px-[min(1rem,5vw)] py-5"><ErrorState title="Sign in to see your call" body="Nothing is shown or kept on this device while nobody is signed in." /></div></main>;
   return <MyCallInner key={`${identity}|${eventId}`} identity={identity} eventId={eventId} shell={shell} />;
 }
 
@@ -160,7 +161,7 @@ function MyCallInner({ identity, eventId, shell }: { identity: string; eventId: 
   return (
     <main className="min-h-screen bg-background flex flex-col">
       {shell}
-      <div className="flex-1 w-full min-w-0 max-w-xl mx-auto px-4 py-5 flex flex-col gap-5">
+      <div className="flex-1 w-full min-w-0 max-w-xl mx-auto px-[min(1rem,5vw)] py-5 flex flex-col gap-5">
         <MutationScope value={mutations}><MutationNotices /></MutationScope>
         {st.phase === "loading" && <LoadingState title="Loading your call…" />}
         {st.phase === "refused" && <ErrorState title="No access" body="You don't have access to this event (you may be signed out, or your access was removed). Nothing from an earlier session is shown." onRetry={() => void load()} retryLabel="Check again" />}
@@ -180,7 +181,7 @@ function MyCallInner({ identity, eventId, shell }: { identity: string; eventId: 
                 <h2 className="text-console-md text-primary">Your appearances</h2>
                 <ul className="flex flex-col gap-2">
                   {view.appearances.map((p) => (
-                    <li key={p.assignmentId} className="rounded-panel border border-line-soft px-4 py-3 flex flex-col gap-0.5" data-my-appearance={p.assignmentId}>
+                    <li key={p.assignmentId} className="rounded-panel border border-line-soft px-[min(1rem,5vw)] py-3 flex flex-col gap-0.5" data-my-appearance={p.assignmentId}>
                       <span className={`text-console-sm text-primary ${WRAP}`}>{p.cueTitle}{p.showLabel ? ` · ${p.showLabel}` : ""}</span>
                       <span className={`text-console-meta text-muted ${WRAP}`}>{p.start ? whenLabel(p.start, clock) : "time not set"}</span>
                       <span className={`text-console-meta text-muted-2 ${WRAP}`}>Stage: {p.stage ?? "not set"} · Mic: {p.mic ?? "none noted"} · Escort: {p.escort ?? "none named"} · Script version: {p.scriptVersion ?? "not set"}{p.holding ? ` · Wait in: ${p.holding}` : ""}{p.transition ? ` · Before you: ${p.transition}` : ""}{p.directions ? ` · Directions: ${p.directions}` : ""}{p.media ? ` · Media: ${p.media.name} v${p.media.version}${p.media.approved ? "" : " (not approved yet)"}` : ""}</span>
@@ -241,7 +242,7 @@ const ResultLine = ({ result }: { result?: Result }) => result ? <p role={result
 /** A call that is not the next one: its own time, place, state and answer, so a later invitation never waits for an earlier call to go away. */
 function OtherCall({ c, a, detail, clock, canAct, paused, busy, result, respond }: { c: NextCall; a: Assignment | undefined; detail?: Detail; clock: ReturnType<typeof useEventClock>; canAct: boolean; paused: boolean; busy: boolean; result?: Result; respond: Respond }) {
   return (
-    <li className="rounded-panel border border-line-soft bg-card/50 px-4 py-3 flex min-w-0 flex-col gap-1" data-other-call={c.assignmentId} data-call-state={c.state}>
+    <li className="rounded-panel border border-line-soft bg-card/50 px-[min(1rem,5vw)] py-3 flex min-w-0 flex-col gap-1" data-other-call={c.assignmentId} data-call-state={c.state}>
       <p className={`text-console-sm text-primary ${WRAP}`}>{c.role}{c.department ? ` · ${c.department}` : ""}</p>
       <p className={`text-console-meta text-muted ${WRAP}`}>{whenLabel(c.callTime, clock)} · {c.callLocation ?? "place not set"}</p>
       <p className={`text-console-meta text-muted-2 ${WRAP}`}>Release: {whenLabel(c.releaseTime, clock)}</p>
@@ -259,7 +260,7 @@ function NextCallCard({ eventId, n, a, clock, canAct, paused, busy, result, resp
   const needed = a ? responseNeeded(a) : null;
   const inMin = n.callTime ? Math.round((Date.parse(n.callTime) - nowMs) / 60_000) : null;
   return (
-    <section aria-label="Your next call" className="rounded-panel border border-accent/40 bg-card px-5 py-4 flex min-w-0 flex-col gap-2" data-next-call={n.assignmentId}>
+    <section aria-label="Your next call" className="rounded-panel border border-accent/40 bg-card px-[min(1.25rem,6.25vw)] py-4 flex min-w-0 flex-col gap-2" data-next-call={n.assignmentId}>
       <p className="text-console-label uppercase tracking-wide text-muted-2">Your next call</p>
       <h2 className={`text-console-lg text-primary ${WRAP}`}>{n.role}{n.department ? ` · ${n.department}` : ""}</h2>
       <p className={`text-console-md text-primary tnum ${WRAP}`}>{whenLabel(n.callTime, clock)}</p>
