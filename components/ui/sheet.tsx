@@ -84,7 +84,7 @@ export function Sheet({
             )}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex flex-wrap-reverse items-center gap-[min(1rem,5vw)] px-[min(1.5rem,7.5vw)] pt-6 pb-4 shrink-0 border-b border-line-soft">
+            <div className="flex flex-wrap-reverse items-center gap-[min(1rem,5vw)] px-fit-6 pt-6 pb-4 shrink-0 border-b border-line-soft">
               <h2 id={titleId} className="min-w-0 grow basis-[min(11rem,100%)] [overflow-wrap:anywhere] text-subtitle text-primary">
                 {title}
               </h2>
@@ -92,7 +92,7 @@ export function Sheet({
                 <X className="h-4 w-4" strokeWidth={2} />
               </Button>
             </div>
-            <div className="px-[min(1.5rem,7.5vw)] py-6 overflow-y-auto flex-1">{children}</div>
+            <div className="px-fit-6 py-6 overflow-y-auto flex-1">{children}</div>
           </motion.div>
         </motion.div>
       )}

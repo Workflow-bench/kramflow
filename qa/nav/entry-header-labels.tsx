@@ -5,5 +5,5 @@ import "./entry-run";
 const original = window.fetch;
 window.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
   String(input).split("?")[0].endsWith("/api/events/event-1")
-    ? Promise.resolve(new Response(JSON.stringify({ ok: true, event: { id: "event-1", name: "Annual Leadership Conference" } }), { status: 200 }))
+    ? Promise.resolve(new Response(JSON.stringify({ ok: true, event: { id: "event-1", name: "Annual International Leadership Conference" } }), { status: 200 }))
     : original(input, init)) as typeof fetch;

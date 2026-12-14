@@ -82,7 +82,7 @@ export function Modal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.25, ease: "easeOut" }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm px-[min(1rem,5vw)] sm:px-6 py-8"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm px-fit-4 sm:px-6 py-8"
           onClick={onClose}
         >
           <motion.div
@@ -106,7 +106,7 @@ export function Modal({
           >
             {/* With enlarged text on a narrow screen the close button takes its own row above the title, so the title is not squeezed
                 into broken words. DOM and keyboard order do not change. */}
-            <div className="flex flex-wrap-reverse items-center gap-[min(1rem,5vw)] px-[min(1.5rem,7.5vw)] pt-6 pb-4 shrink-0">
+            <div className="flex flex-wrap-reverse items-center gap-[min(1rem,5vw)] px-fit-6 pt-6 pb-4 shrink-0">
               <h2 id={titleId} className="min-w-0 grow basis-[min(11rem,100%)] [overflow-wrap:anywhere] text-console-lg text-primary">
                 {title}
               </h2>
@@ -114,7 +114,7 @@ export function Modal({
                 <X className="h-4 w-4" strokeWidth={2} />
               </Button>
             </div>
-            <div className={cn("min-h-0", scrollBody ? "px-[min(1.5rem,7.5vw)] pb-6 overflow-y-auto" : "flex-1 flex flex-col overflow-hidden")}>
+            <div className={cn("min-h-0", scrollBody ? "px-fit-6 pb-6 overflow-y-auto" : "flex-1 flex flex-col overflow-hidden")}>
               {children}
             </div>
           </motion.div>

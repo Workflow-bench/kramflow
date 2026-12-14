@@ -5,6 +5,7 @@ import { type Browser, type Page } from "playwright-core";
 import { expect } from "@playwright/test";
 import { afterAll, beforeAll, describe, it } from "vitest";
 import { prepare, type Prepared } from "../run-authority/build";
+import { splitOf } from "../legibility";
 
 // Mounted tests of the ACTUAL readiness screens (workspace, my call, script) with the REAL command logic, snapshot builders and
 // evaluator running over the in-memory model in lib/test/readiness-fake-db.ts. Only HTTP and the Supabase browser client are replaced
@@ -634,6 +635,7 @@ describe("Readiness, mounted", () => {
       const o = await overflowers(page);
       expect(o.out, `${w} ${zoom}: the question and the form stay inside the viewport`).toEqual([]);
       expect(o.scrollWidth).toBeLessThanOrEqual(o.vw);
+      expect(await splitOf(page, ["requirement"]), "words kept whole").toEqual([]);
       const keep = ASK(page).getByRole("button", { name: "Keep editing" }), discard = ASK(page).getByRole("button", { name: "Discard" });
       for (const b of [keep, discard]) { const r = (await b.boundingBox())!; expect(r.x >= 0 && r.x + r.width <= w, `${w} ${zoom}: both choices are on screen`).toBe(true); }
       expect(await page.evaluate(() => !!document.activeElement?.closest("[role=alertdialog]")), "focus moved into the question").toBe(true);

@@ -5,6 +5,7 @@ import { type Browser, type Page } from "playwright-core";
 import { expect } from "@playwright/test";
 import { afterAll, beforeAll, describe, it, vi } from "vitest";
 import { prepare, STUBS, type Prepared } from "../run-authority/build";
+import { splitOf } from "../legibility";
 
 vi.setConfig({ testTimeout: 40_000 });
 // Settings 03 PRESENTATION (slice 03 refinement): layout, hint association, state grammar, surfaces and target geometry of Auditoriums, in real Chrome through the REAL Settings page. Same harness and scripted fixture as auditoriums.mounted.test.ts (component-transport proof, NOT the database).
@@ -99,6 +100,7 @@ describe("Auditoriums presentation (layout, states, targets)", () => {
       await p.locator("[data-deleted-rooms] summary").click(); await p.waitForTimeout(150);
       const g = await geometry(p);
       expect(g.clipped, "clipped").toEqual([]); expect(g.overlaps, "overlaps").toEqual([]); expect(g.pageOverflow, "page overflow").toBeLessThanOrEqual(0);
+      expect(await splitOf(p, ["Building", "Conference", "Number", "Overflow"]), "words kept whole").toEqual([]);
       if (size.width < 800) { expect(g.coarse).toBe(true); expect(g.small, "targets under 44px").toEqual([]); }
       // the long unbroken name wraps and is fully present in the DOM text; nothing is shortened in a room row
       await expect(rowOf(p, LONG.slice(0, 20)).locator("[data-room-name]")).toHaveText(LONG);

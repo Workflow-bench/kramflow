@@ -30,7 +30,7 @@ async function open(width: number, zoom: number): Promise<Page> {
     authority: { ok: true, serverNow: now, controllerId: ME, claimedAt: now, version: 20, holder: null, request: null, capabilities: { claim: true, receipts: false } }, uid: "user-aaaa" };
   const page = await browser!.newPage({ viewport: { width, height: 800 } });
   await page.goto(`file://${path.join(prepared.dir, "index.html")}#${encodeURIComponent(JSON.stringify(cfg))}`);
-  await expect(page.locator("[data-event-trigger]")).toContainText("Annual Leadership Conference");
+  await expect(page.locator("[data-event-trigger]")).toContainText("Annual International Leadership Conference");
   if (zoom !== 100) await page.evaluate((z) => { document.documentElement.style.fontSize = `${z}%`; }, zoom);
   await page.waitForTimeout(300);
   return page;
@@ -62,7 +62,7 @@ describe("header labels are read in full without hover", () => {
       // The session trigger's chevron stays beside the session's name: it says the name is a switcher.
       const [name, chevron] = await page.locator("[data-session-picker-role=active]").evaluate((b) => [b.children[1], b.children[2]].map((c) => { const r = c.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; }));
       expect(chevron.top < name.bottom && chevron.bottom > name.top, "chevron on the name's line").toBe(true);
-      expect((await brokenWords(page)).filter((w) => ["Annual", "Leadership", "Conference", "Morning", "Navigate:", "Active"].includes(w))).toEqual([]);
+      expect((await brokenWords(page)).filter((w) => ["Annual", "Leadership", "Conference", "International", "Morning", "Navigate:", "Active"].includes(w))).toEqual([]);
       const wanted = new Set(["data-event-trigger", "data-session-picker-role", "data-nav-trigger"]);
       for (let i = 0; i < 30 && wanted.size; i++) {
         await page.keyboard.press("Tab");

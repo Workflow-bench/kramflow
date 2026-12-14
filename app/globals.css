@@ -876,3 +876,13 @@ html.arrival-running .console-trace {
 @media (prefers-reduced-motion: reduce) {
   .scroll-progress-track { display: none; }
 }
+
+/* Side padding on a phone that gives way to enlarged text: px-fit-N is exactly px-N at 100% text, and narrows (never below 4px)
+   as the reader's text grows, so words and figures keep their width. Padding in rem would otherwise grow with the text and leave
+   less of a 320px screen for it. From 640px wide it is plain px-N. */
+@utility px-fit-* {
+  padding-inline: calc(var(--spacing) * --value(integer));
+  @media (width < 640px) {
+    padding-inline: max(4px, calc(--value(integer) * 8px - var(--spacing) * --value(integer)));
+  }
+}

@@ -66,7 +66,7 @@ export function EventShellHeader({
   }
 
   return (
-    <header data-shell-header data-shell-density={rich ? "rich" : "plain"} className="relative z-40 shrink-0 glass-chrome border-b border-line-soft">
+    <header data-shell-header data-shell-density={rich ? "rich" : "plain"} className="@container relative z-40 shrink-0 glass-chrome border-b border-line-soft">
       <a
         href="#event-workspace"
         onClick={skip}
@@ -80,6 +80,11 @@ export function EventShellHeader({
           rich
             ? "grid-cols-[minmax(0,1fr)_auto] [grid-template-areas:'ident_acct'_'page_page'_'bar_bar']"
             : "grid-cols-[minmax(0,1fr)_auto] [grid-template-areas:'ident_acct'_'bar_bar']",
+          // Enlarged text on a phone (the query is in rem, so it follows the reader's text size): the event takes a whole row, so
+          // its name keeps whole words beside neither Account nor anything else.
+          rich
+            ? "@max-[15rem]:[grid-template-areas:'acct_acct'_'ident_ident'_'page_page'_'bar_bar']"
+            : "@max-[15rem]:[grid-template-areas:'acct_acct'_'ident_ident'_'bar_bar']",
           "md:grid-cols-[minmax(7.5rem,auto)_minmax(0,1fr)_auto_auto] md:[grid-template-areas:'ident_title_stat_acct'_'nav_nav_page_page'] md:gap-y-1 md:[@media(max-height:780px)]:gap-y-0.5"
         )}
       >

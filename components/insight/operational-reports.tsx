@@ -93,9 +93,9 @@ export function OperationalReports({ eventId, shows, showsStatus = "ready" }: { 
   const noShow = signedIn && needsShow && show === "";
   const status = !signedIn ? "" : h.busy && rep ? "Refreshing…" : h.busy || (canRead && !rep && !h.failed && !h.refused) ? "Loading…" : "";
   return (
-    <div className="mx-auto w-full min-w-0 max-w-5xl px-4 py-6 sm:px-6 flex flex-col gap-4 [&_p]:[overflow-wrap:anywhere]" data-reports>
+    <div className="mx-auto w-full min-w-0 max-w-5xl px-fit-4 py-6 sm:px-6 flex flex-col gap-4 [&_p]:[overflow-wrap:anywhere]" data-reports>
       <div role="group" aria-label="Reports" className="flex flex-wrap gap-2">
-        {(Object.keys(TITLES) as Which[]).map((k) => <button key={k} type="button" aria-pressed={which === k} onClick={() => setWhich(k)} className={`min-h-9 [@media(pointer:coarse)]:min-h-11 max-w-full rounded-full border px-3 py-1 text-center text-console-sm [overflow-wrap:anywhere] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${which === k ? "bg-raised text-primary border-line" : "border-line-soft text-muted"}`}>{TITLES[k]}</button>)}
+        {(Object.keys(TITLES) as Which[]).map((k) => <button key={k} type="button" aria-pressed={which === k} onClick={() => setWhich(k)} className={`min-h-9 [@media(pointer:coarse)]:min-h-11 max-w-full rounded-full border px-fit-3 py-1 text-center text-console-sm [overflow-wrap:anywhere] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${which === k ? "bg-raised text-primary border-line" : "border-line-soft text-muted"}`}>{TITLES[k]}</button>)}
       </div>
       {needsShow && shows.length > 0 && <label className="flex max-w-sm min-w-0 flex-col gap-1 text-console-sm text-primary">Show<select className="min-h-10 min-w-0 rounded-control border border-line bg-raised px-2" value={show} onChange={(e) => setPicked(e.target.value)}>{shows.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}</select></label>}
       {noShow && showsStatus === "loading" && <p role="status" className="text-console-sm text-muted" data-shows-state="loading">Loading the shows…</p>}

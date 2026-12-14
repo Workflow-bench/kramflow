@@ -29,8 +29,8 @@ export function DeviceControlNotices({ d }: { d: DeviceControlApi }) {
   return (
     <div data-devctl-notices className="mb-4 flex flex-col gap-2 empty:hidden">
       <MutationScope value={d.mutations}><AttemptsFor prefix={DEVCTL_PREFIX} /></MutationScope>
-      {d.denial && <p role="status" className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-status-orange" data-devctl-denial>{d.denial}</p>}
-      {d.areaWarn && <p role="status" className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-status-orange" data-devctl-area-warn>{d.areaWarn}</p>}
+      {d.denial && <p role="status" className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-status-orange" data-devctl-denial>{d.denial}</p>}
+      {d.areaWarn && <p role="status" className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-status-orange" data-devctl-area-warn>{d.areaWarn}</p>}
     </div>
   );
 }
@@ -65,8 +65,8 @@ export function DeviceControlPanel({ d, eventId }: { d: DeviceControlApi; eventI
     <div className="flex flex-col gap-2">
       <SectionHeader title="Device control" description="Record what a controller intends and end it at once. This page does not control the show." />
       {v && v.controlEnabled
-        ? <div role="alert" className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-primary" data-control-unexpected><p className="font-semibold">The server reports device control as ON.</p><p className="mt-1 text-muted">This screen was built for control being OFF and can&apos;t confirm what is enabled. Do not rely on this page. Use the Run screen.</p></div>
-        : <div role="status" className="rounded-panel border border-line bg-card px-4 py-3 text-console-sm text-primary" data-control-off={v ? "confirmed" : "unconfirmed"}>
+        ? <div role="alert" className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-primary" data-control-unexpected><p className="font-semibold">The server reports device control as ON.</p><p className="mt-1 text-muted">This screen was built for control being OFF and can&apos;t confirm what is enabled. Do not rely on this page. Use the Run screen.</p></div>
+        : <div role="status" className="rounded-panel border border-line bg-card px-fit-4 py-3 text-console-sm text-primary" data-control-off={v ? "confirmed" : "unconfirmed"}>
             <p className="flex flex-wrap items-center gap-2 font-medium"><Badge tone="red" dot>Off</Badge>{v ? "Device control is OFF." : "Device control is OFF by design, as far as this page can tell."}</p>
             <p className="mt-1 text-muted">No device, webhook, Companion or Stream Deck can run a cue, hold or start a show from here. Anything recorded on this screen is an intent only; it does not send anything. {v ? "" : "This has not been confirmed by a read yet. "}</p>
           </div>}
@@ -104,11 +104,11 @@ export function DeviceControlPanel({ d, eventId }: { d: DeviceControlApi; eventI
   return (
     <div className="flex min-w-0 flex-col gap-5 [&_p]:[overflow-wrap:anywhere]" data-device-control data-load="ready">
       {status}
-      {d.stale && v && <p role="alert" className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-status-orange" data-stale>{d.stale} <button type="button" className="cursor-pointer underline underline-offset-2" onClick={d.refresh}>Read again</button></p>}
+      {d.stale && v && <p role="alert" className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-status-orange" data-stale>{d.stale} <button type="button" className="cursor-pointer underline underline-offset-2" onClick={d.refresh}>Read again</button></p>}
 
       <section aria-label="Current intent" className="flex flex-col gap-2" data-control-state>
         <GroupHeading>Current intent</GroupHeading>
-        {d.intentDenied && <p className="rounded-panel border border-line bg-card px-4 py-3 text-console-sm text-muted" data-intent-denied>Seeing or changing the recorded intent needs the permission to control the show, which this account doesn&apos;t have. Pairing preparation below has its own permission.</p>}
+        {d.intentDenied && <p className="rounded-panel border border-line bg-card px-fit-4 py-3 text-console-sm text-muted" data-intent-denied>Seeing or changing the recorded intent needs the permission to control the show, which this account doesn&apos;t have. Pairing preparation below has its own permission.</p>}
         {v && !v.state.enabled && <p className="text-console-sm text-muted" data-not-installed>Device control isn&apos;t installed on this database, so nothing can be armed. That is not an outage and nothing is wrong with your event.</p>}
         {v && v.state.enabled && !v.state.ok && <p role="alert" className="text-console-sm text-status-red">The arming record couldn&apos;t be read. It is not shown as armed or as disarmed.</p>}
         {st && (
@@ -203,7 +203,7 @@ function Pairing({ d, when, eventId }: { d: DeviceControlApi; when: (ms: number)
     <Disclosure data-control-pairing title="Pairing preparation (advanced)" description="One-time codes for a future local adapter. Nothing can be paired yet.">
       <div className="flex flex-col gap-3">
         <p className="max-w-prose text-console-sm text-muted">Prepare a one-time code for a future local adapter. No adapter exists yet, so a code can&apos;t be used by anything, redeeming one issues no credential, and nothing here is paired or connected. A code is shown once, works once, expires in 10 minutes, and only its hash is kept. Making a new code does not cancel earlier ones; revoke any you don&apos;t need.</p>
-        {d.lostNote && <p role="alert" className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-primary" data-pair-lost>{d.lostNote}</p>}
+        {d.lostNote && <p role="alert" className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-primary" data-pair-lost>{d.lostNote}</p>}
         {p.denied || !canManage ? (
           <p className="rounded-panel border border-line px-4 py-3 text-console-sm text-primary" data-pair-denied>Managing pairing preparation needs the permission to manage integrations, which this account doesn&apos;t have. Nothing about pairing is shown. <button type="button" className="cursor-pointer underline underline-offset-2" onClick={d.refreshPairs} data-pair-check-again>Check again</button></p>
         ) : p.off ? (
@@ -280,7 +280,7 @@ function CodeDialog({ d, when }: { d: DeviceControlApi; when: (ms: number) => st
           </div>
           <p role="status" aria-live="polite" className="text-console-sm" data-code-copy>{r.copy === "copied" ? <span className="text-status-green">Copied. This does not prove you saved it.</span> : r.copy === "failed" ? <span className="text-status-red">Copying didn&rsquo;t work here. Choose Reveal and copy the code by hand before you close this.</span> : ""}</p>
           {r.closing && (
-            <div role="alert" className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm" data-code-closing>
+            <div role="alert" className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm" data-code-closing>
               <p className="font-medium text-primary">Close without saving the code?</p>
               <p className="mt-1 text-muted">It can&rsquo;t be shown again. You would revoke it and make a new one.</p>
               <div className="mt-2 flex flex-wrap gap-2"><Button size="sm" variant="secondary" onClick={() => d.keepReveal(r.id)}>Keep it open</Button><Button size="sm" variant="ghost" onClick={() => d.finishReveal(r.id)}>Close without saving</Button></div>
