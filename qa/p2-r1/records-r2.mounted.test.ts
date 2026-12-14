@@ -157,6 +157,26 @@ describe("KF-202/264: durable non-critical note queue", () => {
     expect((await h<unknown[]>(page, "records()")).filter((r) => (r as { kind: string }).kind === "comment")).toHaveLength(1);
     expect((await posts(page)).length).toBe(1);
   });
+  it("an online report in a document that is unloading sends nothing; the note stays queued, and a later report sends it once", async (ctx) => {
+    if (SKIP(ctx)) return;
+    const page = await open({ kind: "comment", seed }, false);
+    await page.context().setOffline(true);
+    await fillComment(page, "Offline note during a reload");
+    await page.getByRole("button", { name: "Add comment" }).click();
+    await expect(q(page)).toHaveAttribute("data-state", "queued");
+    // What Chrome was recorded doing on reload under offline emulation: beforeunload, then "online" with onLine true.
+    await page.evaluate(() => window.dispatchEvent(new Event("beforeunload")));
+    await page.context().setOffline(false);
+    await page.waitForFunction(() => navigator.onLine);
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 300))); // long enough for a send to have started
+    expect((await posts(page)).length).toBe(0);
+    await expect(q(page)).toHaveAttribute("data-state", "queued");
+    // The unload did not happen: the person carries on, and the next report delivers the note.
+    await page.keyboard.press("Shift");
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(q(page)).toHaveCount(0);
+    expect((await posts(page)).length).toBe(1);
+  });
   it("never offers anything live: a kind that is not a note is not queued offline", async (ctx) => {
     if (SKIP(ctx)) return;
     const page = await open({ kind: "task" }, false);

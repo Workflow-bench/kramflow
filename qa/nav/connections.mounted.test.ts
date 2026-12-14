@@ -5,6 +5,7 @@ import { type Browser, type Page } from "playwright-core";
 import { expect } from "@playwright/test";
 import { afterAll, beforeAll, describe, it, vi } from "vitest";
 import { prepare, STUBS, type Prepared } from "../run-authority/build";
+import { splitOf } from "../legibility";
 
 vi.setConfig({ testTimeout: 60_000 });
 // Settings 06: Connections through the REAL Settings page, section switcher, workspace hook, shared mutation lifecycle and leave guard. The outside world (list, create, edit, copy, test and every failure) is scripted in
@@ -61,6 +62,7 @@ describe("Connections through the real Settings page", () => {
         await p.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
         await p.waitForTimeout(250);
         expect(await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+        expect(await splitOf(p, ["Rentals"]), "words kept whole").toEqual([]);
         await p.close();
       });
     }

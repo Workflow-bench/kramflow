@@ -51,7 +51,7 @@ export function CollaboratorsSection({ c }: { c: CollaboratorsApi }) {
       {roster && (
         <>
           {r.stale && (
-            <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-status-orange" data-stale>
+            <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-status-orange" data-stale>
               <span className="min-w-0 [overflow-wrap:anywhere]">This list may be out of date: the latest read failed ({r.failure?.message ?? "no answer"}). What you see is from an earlier read.</span>
               <Button size="sm" variant="secondary" onClick={c.refresh} disabled={r.busy}>Try again</Button>
             </div>
@@ -245,7 +245,7 @@ function DialogBody({ c, d, grantsOf, targets }: { c: CollaboratorsApi; d: NonNu
           {d.impact.narrowedToPlaces.length > 0 && <div data-impact-narrowed><p className="text-muted">No longer applies across the whole event, but stays at the place named:</p><ul className="list-disc pl-5">{d.impact.narrowedToPlaces.map((p) => <li key={p.capability} className="[overflow-wrap:anywhere]">{words([p.capability])[0]} <span className="text-muted-2">(still at {p.where.join(", ")})</span></li>)}</ul></div>}
           {d.impact.gained.length === 0 && d.impact.widened.length === 0 && d.impact.lost.length === 0 && d.impact.narrowedToPlaces.length === 0 && <p>No ability changes anywhere, because their scoped grants already cover it.</p>}
           {d.impact.keptGrants.length > 0 && (
-            <div className="rounded-panel border border-line-soft px-3 py-2" data-kept-grants>
+            <div className="rounded-panel border border-line-soft px-fit-3 py-2" data-kept-grants>
               <p className="text-muted">They keep {d.impact.keptGrants.length} scoped grant{d.impact.keptGrants.length === 1 ? "" : "s"}, which add to the {ROLE_LABEL[d.to]} role:</p>
               <ul className="list-disc pl-5">{d.impact.keptGrants.map((g, i) => <li key={i} className="[overflow-wrap:anywhere]">{grantPresetLabel(g.preset)} at {g.where}: {words(g.stillAdds).join(", ")}</li>)}</ul>
               {d.to === "viewer" && <p className="text-muted-2 mt-1">So after this they are not read-only. Remove those grants under Scoped access to make them so.</p>}
@@ -330,7 +330,7 @@ function ScopedAccess({ c, m, grants, targets }: { c: CollaboratorsApi; m: Membe
             <div className="flex flex-col gap-2" data-customize>
               <Button size="sm" variant="ghost" className="w-fit" aria-pressed={draft.customize} disabled={!c.canChange} onClick={() => c.setGrant(uid, { customize: !draft.customize, only: draft.customize ? [] : grantAbilityList(draft.preset) })}>Customize abilities</Button>
               {draft.customize && (
-                <fieldset className="flex flex-col gap-1 rounded-panel border border-line-soft px-3 py-2" disabled={!c.canChange}>
+                <fieldset className="flex flex-col gap-1 rounded-panel border border-line-soft px-fit-3 py-2" disabled={!c.canChange}>
                   <legend className="px-1 text-console-meta text-muted-2">Abilities to give (only abilities of the {grantPresetLabel(draft.preset)} role are offered)</legend>
                   {grantAbilityList(draft.preset).map((cap) => (
                     <Checkbox

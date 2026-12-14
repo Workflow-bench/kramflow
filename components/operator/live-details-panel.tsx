@@ -1,5 +1,6 @@
 "use client";
 
+import { CountdownText } from "@/components/ui/countdown-text";
 import { useEffect, useMemo, useState } from "react";
 import { effectiveNotes, getLive, getNext, getOnDeck, driftMinutes, type LiveState, type Program, type Session } from "@/lib/types";
 import {
@@ -15,7 +16,6 @@ import { useEventClock, useEventId, useEventTimezone } from "@/lib/event-context
 import { BASELINE_LABEL, describeVariance, VARIANCE_LEGEND } from "@/lib/time-language";
 import { useLiveCountdown } from "@/lib/use-countdown";
 import { useLiveClock } from "@/lib/time-reference/use-live-clock";
-import { formatClock } from "@/lib/display-engine/use-display-timer";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { OperationalStatus } from "@/components/ui/operational-status";
@@ -115,17 +115,17 @@ export function LiveDetailsPanel({
 
         {live.type === "item" && live.durationMinutes > 0 && (
           <div className={compact ? "mt-3" : "mt-6 sm:mt-8"}>
-            <p
+            <CountdownText
+              remainingSeconds={countdown.remainingSeconds}
+              isOverrun={countdown.isOverrun}
+              size="var(--text-console-headline)"
               className={cn(
-                // Smaller clock on short screens (≤700px tall) to keep the
+                // Tighter leading on short screens (≤700px tall) to keep the
                 // transport above the fold; still the largest text in view.
-                "text-console-headline [@media(max-height:700px)]:text-[3rem] [@media(max-height:700px)]:leading-none tabular-nums transition-colors duration-200",
+                "text-console-headline [@media(max-height:700px)]:leading-none transition-colors duration-200",
                 severity === "overrun" ? "text-status-red" : severity === "approaching" ? "text-status-orange" : "text-primary"
               )}
-            >
-              {countdown.isOverrun ? "+" : ""}
-              {formatClock(countdown.remainingSeconds)}
-            </p>
+            />
             <div className={compact ? "mt-2" : "mt-3"}>
               <ProgressBar
                 fraction={countdown.fraction}

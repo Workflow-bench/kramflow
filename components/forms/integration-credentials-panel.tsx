@@ -48,7 +48,7 @@ export function IntegrationCredentialsPanel({ x, eventId }: { x: ExternalApi; ev
   const intro = (
     <div className="flex flex-col gap-3">
       <SectionHeader title="External API" description="Let an approved external tool read this event's show state, using a key that you can name, rotate and revoke." />
-      <div className="rounded-panel border border-line-soft bg-card px-4 py-3" data-extapi-capability>
+      <div className="rounded-panel border border-line-soft bg-card px-fit-4 py-3" data-extapi-capability>
         <p className="text-console-sm font-medium text-primary">What works now: read-only show state</p>
         <p className="mt-1 text-console-meta text-muted-2">A tool holding a key can read whether the show is idle, running or on hold, the active session, and the current and next cue with their lengths. It cannot change anything.</p>
         <p className="mt-2 text-console-sm font-medium text-primary">Control actions are unavailable</p>
@@ -96,7 +96,7 @@ export function IntegrationCredentialsPanel({ x, eventId }: { x: ExternalApi; ev
       {intro}
       <section className="flex flex-col gap-3" aria-labelledby="extapi-keys" data-extapi-keys>
         <GroupHeading id="extapi-keys">Keys</GroupHeading>
-        {x.stale && <p role="status" className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-status-orange" data-extapi-stale>{x.stale} <button type="button" className="cursor-pointer underline underline-offset-2" onClick={x.refresh}>Refresh</button></p>}
+        {x.stale && <p role="status" className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-status-orange" data-extapi-stale>{x.stale} <button type="button" className="cursor-pointer underline underline-offset-2" onClick={x.refresh}>Refresh</button></p>}
         <div className="flex flex-wrap items-center gap-2">
           <Button id="create-credential-btn" size="sm" variant="primary" disabled={!canCreate} onClick={x.openCreate}>{createHidden ? "Continue creating key" : "Create read-only key"}</Button>
           <Button size="sm" variant="ghost" onClick={x.refresh} loading={x.busy}>Refresh</Button>
@@ -105,7 +105,7 @@ export function IntegrationCredentialsPanel({ x, eventId }: { x: ExternalApi; ev
         <p role="status" aria-live="polite" className={`text-console-sm ${x.note ? (x.note.ok ? "text-status-green" : "text-status-red") : "sr-only"}`} data-extapi-note>{x.note?.text ?? ""}</p>
 
         {x.lost && (
-          <div role="alert" className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm" data-extapi-lost>
+          <div role="alert" className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm" data-extapi-lost>
             <p className="font-medium text-primary">The key can&rsquo;t be shown again</p>
             <p className="mt-1 text-muted">{x.lost.message}</p>
             <div className="mt-2 flex flex-wrap gap-2">
@@ -234,7 +234,7 @@ function RenameForm({ x, r }: { x: ExternalApi; r: NonNullable<ExternalApi["rena
       {r.errors._ && <p role="alert" className="text-console-sm text-status-red">{r.errors._}</p>}
       {r.note && <p role="status" className="text-console-sm text-status-orange">{r.note}</p>}
       {stale && (
-        <div role="alert" className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm" data-rename-stale>
+        <div role="alert" className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm" data-rename-stale>
           <p className="font-medium text-primary">This key changed since you opened it</p>
           {stale.phase === "reading" && <p className="mt-1 text-muted">Reading what is stored now…</p>}
           {stale.phase === "failed" && <><p className="mt-1 text-muted">What is stored now couldn&rsquo;t be read. Neither choice is available until it is.</p><Button size="sm" variant="secondary" className="mt-2" onClick={x.renameReread}>Try again</Button></>}
@@ -282,7 +282,7 @@ function RevealDialog({ x, tz }: { x: ExternalApi; tz: string | undefined }) {
         </p>
         <TestBox x={x} token={r.token} label="Test this key" scope={r.id} />
         {r.closing && (
-          <div role="alert" className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm" data-reveal-closing>
+          <div role="alert" className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm" data-reveal-closing>
             <p className="font-medium text-primary">Close without saving the key?</p>
             <p className="mt-1 text-muted">It can&rsquo;t be shown again. If you lose it you will have to {r.kind === "rotate" ? "replace" : "revoke and recreate"} it.</p>
             <div className="mt-2 flex flex-wrap gap-2"><Button size="sm" variant="secondary" onClick={() => x.keepReveal(r.id)}>Keep it open</Button><Button size="sm" variant="ghost" onClick={() => x.finishReveal(r.id)}>Close without saving</Button></div>

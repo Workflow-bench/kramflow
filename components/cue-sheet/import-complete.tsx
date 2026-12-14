@@ -24,7 +24,7 @@ export function ImportCompleteStep({
       </p>
       <ul className="flex flex-col gap-2">
         {choices.map((choice) => (
-          <li key={choice.storedId} className="flex items-center justify-between gap-3 rounded-panel border border-line-soft px-3 py-2">
+          <li key={choice.storedId} className="flex items-center justify-between gap-3 rounded-panel border border-line-soft px-fit-3 py-2">
             <div className="min-w-0">
               <p className="text-console-sm text-primary truncate">{choice.dayLabel} • {choice.sessionLabel}</p>
               <p className="text-console-meta text-muted-2">{choice.itemCount} item{choice.itemCount === 1 ? "" : "s"}</p>

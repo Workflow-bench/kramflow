@@ -328,9 +328,16 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
     // Chrome can fire "online" while navigator.onLine is still false (seen during a reload under network emulation). Starting a send
     // then marks the note "sending", the request fails without leaving the device, and the note turns into "may or may not have been
     // saved". Only an online event the browser itself confirms starts a send.
-    const on = () => { if (navigator.onLine) void sendWaitingRef.current(); };
-    window.addEventListener("online", on);
-    return () => window.removeEventListener("online", on);
+    // A document that is unloading (reload, navigation) must not start a send either: it would never receive the answer, and the
+    // note would come back as "may or may not have been saved". Chrome can report "online" between beforeunload and pagehide.
+    // If the person cancels the unload, their next touch or key press lifts the hold; "Send now" never waits for it.
+    let leaving = false;
+    const hold = () => { leaving = true; };
+    const release = () => { leaving = false; };
+    const on = () => { if (navigator.onLine && !leaving) void sendWaitingRef.current(); };
+    const events = [["online", on], ["beforeunload", hold], ["pagehide", hold], ["pageshow", release], ["pointerdown", release], ["keydown", release]] as const;
+    for (const [name, listener] of events) window.addEventListener(name, listener);
+    return () => { for (const [name, listener] of events) window.removeEventListener(name, listener); };
   }, []);
 
   return (
@@ -349,7 +356,7 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
       {family === "collaboration" && <QuietHours eventId={eventId} />}
       {kinds.length > 1 && (
         <div role="group" aria-label="Kind" className="mt-3 flex flex-wrap gap-2">
-          {kinds.map((k) => <button key={k} type="button" aria-pressed={kind === k} onClick={() => { setKind(k); setErrors({}); setNote(null); }} className={`min-h-9 [@media(pointer:coarse)]:min-h-11 px-3 text-console-sm cursor-pointer rounded-control ${kind === k ? "bg-raised text-primary" : "text-muted hover:text-primary"}`}>{KINDS[k].label}</button>)}
+          {kinds.map((k) => <button key={k} type="button" aria-pressed={kind === k} onClick={() => { setKind(k); setErrors({}); setNote(null); }} className={`min-h-9 [@media(pointer:coarse)]:min-h-11 min-w-0 max-w-full [overflow-wrap:anywhere] px-3 text-console-sm cursor-pointer rounded-control ${kind === k ? "bg-raised text-primary" : "text-muted hover:text-primary"}`}>{KINDS[k].label}</button>)}
         </div>
       )}
 

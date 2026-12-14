@@ -6,6 +6,7 @@ import { expect } from "@playwright/test";
 import { afterAll, beforeAll, describe, it, vi } from "vitest";
 import { prepare, STUBS, type Prepared } from "../run-authority/build";
 import { ACCOUNT_SCHEMA, REVOKE_ONE_REASON, UNAVAILABLE_NOTES } from "@/lib/auth/account-sessions";
+import { splitOf } from "../legibility";
 
 vi.setConfig({ testTimeout: 90_000 });
 // Settings 10: Signed-in devices through the REAL Settings page, section switcher, account hook, panel and shared Button/ConfirmDialog. Only the outside world (the session answer with every failure, and the auth provider's two sign-out
@@ -502,6 +503,7 @@ describe("D06 geometry: 320x700, 390x844, 1024x600, 1200x750 at normal and 200% 
       // the confirmation dialog: its buttons stay inside the window and reachable at this size/zoom
       await p.locator("[data-everywhere-unknown]").getByRole("button", { name: /Send a new request/ }).click();
       const d = await p.evaluate(() => { const el = document.querySelector("[role=alertdialog]") as HTMLElement | null; if (!el) return null; const r = el.getBoundingClientRect(); const body = el.querySelector("[data-confirm-body]") as HTMLElement | null; const bs = [...el.querySelectorAll("button")].map((b) => b.getBoundingClientRect()); return { fitsW: r.left >= -0.5 && r.right <= innerWidth + 0.5, fitsH: r.top >= -0.5 && r.bottom <= innerHeight + 0.5, buttonsInside: bs.every((b) => b.bottom <= innerHeight + 0.5 && b.top >= -0.5), bodyScrolls: !!body && body.scrollHeight > body.clientHeight + 1, bodyOverflowY: body ? getComputedStyle(body).overflowY : "" }; });
+      expect(await splitOf(p, ["present", "request", "sessions", "understand"]), "words kept whole").toEqual([]);
       if (!d?.buttonsInside) console.warn("DIALOG-METRICS", size.width, zoom, JSON.stringify(await p.evaluate(() => { const el = document.querySelector("[role=alertdialog]") as HTMLElement; const r = el.getBoundingClientRect(); return { vh: innerHeight, top: r.top, bottom: r.bottom, h: r.height, btns: [...el.querySelectorAll("button")].map((b) => [Math.round(b.getBoundingClientRect().top), Math.round(b.getBoundingClientRect().bottom)]), bodyH: (el.querySelector("[data-confirm-body]") as HTMLElement).clientHeight }; }))); 
       expect(d?.fitsW).toBe(true); expect(d?.fitsH, "dialog inside the window").toBe(true); expect(d?.buttonsInside, "both buttons reachable inside the window").toBe(true);
       expect(d?.bodyScrolls ? ["auto", "scroll"].includes(d.bodyOverflowY) : true, "an overflowing dialog body must scroll").toBe(true);
