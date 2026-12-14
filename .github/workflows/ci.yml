@@ -142,16 +142,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: node scripts/ci/assert-skips.mjs "$RUNNER_TEMP/vitest-browser.json"
 
-      # The step above renders the runner's fallback font. These layout suites run again with Inter, the face users see.
-      - name: Layout suites with the app's font
+      # The step above renders the runner's fallback font. The same suites run again with Inter, the face users see.
+      - name: Mounted browser tests with the app's font
         if: ${{ !cancelled() }}
         env:
           QA_REQUIRE_BROWSER: "1"
           QA_FONT: inter
-        run: >-
-          npx vitest run qa/fonts/font qa/my-call/my-call.mounted qa/nav/navigation.mounted qa/nav/remote-direct.mounted
-          qa/nav/run-layout.mounted qa/remote/remote.mounted --maxWorkers=3 --testTimeout=60000
-          --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/vitest-inter.json"
+        run: npx vitest run .mounted.test.ts --maxWorkers=3 --testTimeout=60000 --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/vitest-inter.json"
 
       - name: No unexpected skips (app font)
         if: ${{ !cancelled() }}
