@@ -250,7 +250,7 @@ export function SessionSwitcher({ controller }: { controller: SessionSwitchContr
                 aria-disabled={unavailable || undefined}
                 aria-label={`${label}${sessionStateSuffix(s)}${status ? `, ${status}` : ""}`}
                 className={cn(
-                  "flex w-full items-center gap-3 rounded-control border px-3 py-2 text-left min-h-11",
+                  "flex w-full flex-wrap items-center gap-x-[min(0.75rem,3.75vw)] gap-y-1 rounded-control border px-[min(0.75rem,3.75vw)] py-2 text-left min-h-11",
                   "transition-[background-color,border-color] duration-[110ms] ease-out",
                   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-card",
                   active ? "bg-raised border-line" : refused ? "border-status-red/40 bg-status-red/5" : "border-transparent hover:bg-card-hover",
@@ -260,7 +260,7 @@ export function SessionSwitcher({ controller }: { controller: SessionSwitchContr
                 <span className="flex h-4 w-4 shrink-0 items-center justify-center" aria-hidden="true">
                   {pending ? <Loader2 className="h-4 w-4 animate-spin text-muted" strokeWidth={2} /> : active ? <Check className="h-4 w-4 text-primary" strokeWidth={2.25} /> : null}
                 </span>
-                <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+                <span className="min-w-0 grow basis-[min(6rem,100%)] break-words [overflow-wrap:anywhere]">
                   <span className={cn("block text-console-sm font-medium", active ? "text-primary" : "text-muted")}>{s.dayLabel}</span>
                   <span className={cn("block text-console-meta", active ? "text-muted" : "text-muted-2")}>{s.sessionLabel}{sessionStateSuffix(s)}</span>
                 </span>
