@@ -1,0 +1,18 @@
+name: PR81 header height
+on:
+  push:
+    branches: ["diag/**"]
+permissions:
+  contents: read
+jobs:
+  hdr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: QA_FONT=inter npx vitest run qa/nav/run-layout -t "F3" --disableConsoleIntercept 2>&1 | grep -E "^HDR|Tests |Expected|Received"

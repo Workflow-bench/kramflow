@@ -174,6 +174,7 @@ describe("Run page: header budget and the critical command group at short height
         // Budget raised 153 → 157 for the persistent Remote link (measured, not guessed): at 390px the row holds 358px, the compact
         // "Navigate" disclosure plus Remote need at least 248px, and the connection/clock status is 151px, so the status takes its own line.
         // That one line is the whole difference at 390px fine pointer (121px before, 157px now); 320 and 360 are unchanged at 149.
+        console.log("HDR", state, w, m.header, JSON.stringify(await page.evaluate(() => [...document.querySelectorAll("[data-shell-header] button, [data-shell-header] a, [data-shell-header] [data-shell-title], [data-shell-header] > div > div")].filter((e) => e.getClientRects().length).map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.top * 10) / 10, Math.round(r.height * 10) / 10, Math.round(r.width), (e.textContent || "").trim().slice(0, 18)]; }))));
         expect(m.header, `${state} ${w}: header budget`).toBeLessThanOrEqual(157);
         expect(m.sw, `${state} ${w}: no horizontal overflow`).toBeLessThanOrEqual(w);
         for (const k of ["session", "rehearse", "nav", "account", "status"] as const) expect(m[k], `${state} ${w}: ${k} is present`).not.toBeNull();
