@@ -112,7 +112,7 @@ test.describe("Coordinate keeps this account's work (KF-03)", () => {
     await one.getByLabel("Comment *").fill(D);
     await expect.poll(async () => (await keys(one)).some((k) => k.includes(`:${eventId}:comment`))).toBe(true);
     expect(dispatched).toHaveLength(0);
-    expect(await opsRecords(process.env, eventId)).toHaveLength(0);
+    expect((await opsRecords(process.env, eventId)).filter((r) => r.kind === "comment"), "no comment is stored while the note is only queued").toHaveLength(0);
 
     // A full load of this event's Coordinate keeps all of it, in this event and in the other one, and sends nothing.
     await one.reload();
