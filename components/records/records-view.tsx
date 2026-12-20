@@ -88,8 +88,8 @@ const summary = (kind: Kind, data: Record<string, unknown>) => {
 export function RecordsView(props: { eventId: string; initialKind?: string | null; target?: { kind: string; id: string } | null }) {
   const identity = useSessionIdentity();
   useEffect(() => { purgeDraftsFor(typeof identity === "string" ? identity : null); }, [identity]); // legacy event-only drafts are removed, never assigned to whoever is here now
-  if (identity === undefined) return <main className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6" data-records><p role="status" className="text-console-sm text-muted">Checking who is signed in…</p></main>;
-  if (identity === null) return <main className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6" data-records><p role="alert" className="text-console-sm text-muted">Sign in to see coordination records. Nothing is shown or kept on this device while nobody is signed in.</p></main>;
+  if (identity === undefined) return <main className="mx-auto w-full max-w-5xl px-fit-4 py-6 sm:px-6" data-records><p role="status" className="text-console-sm text-muted">Checking who is signed in…</p></main>;
+  if (identity === null) return <main className="mx-auto w-full max-w-5xl px-fit-4 py-6 sm:px-6" data-records><p role="alert" className="text-console-sm text-muted">Sign in to see coordination records. Nothing is shown or kept on this device while nobody is signed in.</p></main>;
   return <RecordsInner key={`${identity}:${props.eventId}`} identity={identity} {...props} />;
 }
 
@@ -342,7 +342,7 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
 
   return (
     <MutationScope value={mutations}>
-    <main className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6" data-records>
+    <main className="mx-auto w-full max-w-5xl px-fit-4 py-6 sm:px-6" data-records>
       <h1 className="text-console-title text-primary">Coordination</h1>
       {activeTarget && <p className={`mt-1 text-console-sm text-accent ${WRAP}`} data-target>Showing what is tied to this {activeTarget.kind}: <span data-target-id>{activeTarget.id}</span>. <a className="underline" href={`/e/${eventId}/records`}>Show everything</a></p>}
       <p className="mt-1 text-console-sm text-muted">Small records around the plan. They never change the plan, the timing or what is on air.</p>

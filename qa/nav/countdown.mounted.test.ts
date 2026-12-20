@@ -80,6 +80,9 @@ for (const zoom of [100, 200]) {
         bad.push(...state.problems.map((p) => `${width} ${seconds} ${over ? "over" : "left"}: ${p}`));
         // A figure no wider than five tabular digits at the token size must be drawn at the token size.
         if (text.length * token * 0.66 <= column && Math.abs((state.figures[0]?.size ?? 0) - token) > 0.5) bad.push(`${width} ${text}: ${state.figures[0]?.size}px, token ${token}px`);
+        // Limited by the column means filling it: a figure left well short of its column is smaller than it need be.
+        const fill = await page.locator("[data-countdown]").evaluate((p) => { return Math.max(...[...p.children].map((line) => { const r = document.createRange(); r.selectNodeContents(line); return r.getBoundingClientRect().width; })) / p.parentElement!.getBoundingClientRect().width; });
+        if ((state.figures[0]?.size ?? 0) < token - 0.5 && fill < 0.98) bad.push(`${width} ${text}: limited by the column but only fills ${(fill * 100).toFixed(0)}% of it`);
         if (state.figures.length !== 1) bad.push(`${width} ${seconds}: ${state.figures.length} figures`);
         await page.close();
       }
@@ -102,8 +105,9 @@ describe("countdown: enlarged text enlarges the figure", () => {
           await expect(page.locator("[data-countdown]")).toBeVisible();
           await page.waitForTimeout(300);
           const figure = await page.locator("[data-countdown]").evaluate((p) => {
-            const r = document.createRange(); r.selectNodeContents(p);
-            return { size: parseFloat(getComputedStyle(p).fontSize), filled: Math.max(...[...r.getClientRects()].map((x) => x.width)) / p.parentElement!.getBoundingClientRect().width };
+            // The text of each line, not the line's block (which is as wide as the column).
+            const widest = Math.max(...[...p.children].map((line) => { const r = document.createRange(); r.selectNodeContents(line); return r.getBoundingClientRect().width; }));
+            return { size: parseFloat(getComputedStyle(p).fontSize), filled: widest / p.parentElement!.getBoundingClientRect().width };
           });
           sizes.push(figure.size);
           if (zoom === 100) filled = figure.filled;

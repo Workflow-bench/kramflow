@@ -123,7 +123,7 @@ export function ConfirmDialog({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.25, ease: "easeOut" }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm px-3 py-3 sm:px-6 sm:py-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm px-3 max-[359px]:px-fit-3 py-3 sm:px-6 sm:py-4"
           onClick={loading ? undefined : onCancel}
         >
           <motion.div
@@ -153,8 +153,7 @@ export function ConfirmDialog({
               aria-labelledby={regionScrolls ? titleId : undefined}
               className="min-h-0 flex-1 overflow-y-auto overscroll-contain break-words -mx-1 px-1 rounded-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
-            {/* On a narrow phone with enlarged text the title stops growing at the size where its longest ordinary words still fit. */}
-              <h2 id={titleId} className="text-console-lg max-[359px]:[font-size:min(var(--text-console-lg),11.5vw)] text-primary break-words">
+              <h2 id={titleId} className="text-console-lg text-primary break-words">
               {title}
             </h2>
             {description && (
