@@ -9,7 +9,7 @@ import { can, type RolePreset } from "@/lib/domain/capabilities";
 
 type Row = Record<string, unknown>;
 const w = window as unknown as Record<string, unknown>;
-export const cfg = (w.__cfg ?? {}) as { userId?: string; role?: "manager" | "viewer" | "readonly" | "caller" | "specialist" | "editor"; kind?: string; target?: boolean; legacy?: boolean; seed?: Row[] };
+export const cfg = (w.__cfg ?? {}) as { userId?: string; role?: "manager" | "viewer" | "readonly" | "caller" | "specialist" | "editor"; kind?: string; target?: boolean; legacy?: boolean; seed?: Row[]; lateIdentity?: number };
 export const EVENT = "fixture-event";
 const fake = makeReadinessFake();
 let user = cfg.userId ?? "manager-a";
@@ -21,7 +21,8 @@ const log: { method: string; url: string; body: Row | null; status: number }[] =
 let readsOutstanding = 0;
 if (cfg.seed) fake.seed("ops_records", cfg.seed);
 if (cfg.legacy) localStorage.setItem(`kramflow.recorddraft.v1.${EVENT}`, JSON.stringify({ kind: cfg.kind ?? "availability", data: { person: "LEGACY PRIVATE NOTE", note: "legacy secret" } }));
-setSessionUserId(user);
+// A real page load does not know who is signed in until the auth check answers. lateIdentity (ms) reproduces that: the page mounts with the identity UNKNOWN.
+if (cfg.lateIdentity) setTimeout(() => setSessionUserId(user), cfg.lateIdentity); else setSessionUserId(user);
 
 const J = (s: number, b: unknown) => new Response(JSON.stringify(b), { status: s, headers: { "content-type": "application/json" } });
 // What the live route reports: the real capability test per kind, over the real role presets ("manager" is the owner preset). The record-level rules (creator, manager, assignee) are the server functions below.

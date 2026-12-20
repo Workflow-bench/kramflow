@@ -29,6 +29,8 @@ const storage = async (p: Page) => JSON.stringify(await h(p, "storage()"));
 const posts = async (p: Page) => (await h<{ method: string }[]>(p, "log()")).filter((c) => c.method === "POST");
 const A_TEXT = "PRIVATE NOTE OF ACCOUNT A";
 const settle = (p: Page) => p.waitForTimeout(400);
+// A send now waits for its note's cross-tab lock, so the attempt is made a moment AFTER the click, not inside it. Wait until no tab holds or waits for a lock: every attempt has then been made and has ended.
+const idle = (p: Page) => expect.poll(() => p.evaluate(async () => { const q = await navigator.locks.query(); return (q.held?.length ?? 0) + (q.pending?.length ?? 0); })).toBe(0);
 
 describe("F1: a late answer for account A never writes into account B's storage", () => {
   const inB = async (page: Page) => { await h(page, "setIdentity('viewer-b','viewer')"); await page.locator("[data-records]").waitFor(); await page.getByLabel("Comment *").waitFor().catch(() => {}); };
@@ -266,6 +268,7 @@ describe("R2-F1: durable persistence is a real prerequisite for transport", () =
     expect(await posts(page)).toHaveLength(0);
     await q(page).getByRole("button", { name: "Send now" }).click();
     await expect(page.getByRole("alert").filter({ hasText: "was NOT sent" }).or(page.getByText(/NOT sent/)).first()).toBeVisible();
+    await idle(page);
     expect(await posts(page)).toHaveLength(0);
     await expect(q(page)).toHaveAttribute("data-state", "queued");
     await h(page, "fixStorage()");
@@ -280,6 +283,9 @@ describe("R2-F1: durable persistence is a real prerequisite for transport", () =
     await waiting(page, "RELOAD AFTER FAILURE");
     await h(page, "breakStorage('throw')");
     await q(page).getByRole("button", { name: "Send now" }).click().catch(() => {});
+    // The attempt now waits for the note's cross-tab lock, so it is not made inside the click itself: wait for its OUTCOME (refused, nothing sent) before storage is repaired.
+    await expect(page.getByText(/NOT sent/).first()).toBeVisible();
+    await idle(page);
     await h(page, "fixStorage()");
     expect(await posts(page)).toHaveLength(0);
     await page.reload();

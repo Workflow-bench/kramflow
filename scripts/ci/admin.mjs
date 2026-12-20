@@ -40,3 +40,15 @@ export async function deleteFixtureEvent(env, eventId, ownerId, fetchImpl = fetc
   const rows = await call(env, fetchImpl, "DELETE", `/rest/v1/events?id=eq.${uuid(eventId)}&owner_id=eq.${uuid(ownerId)}`);
   return rows.length;
 }
+
+/** The Coordinate records of one fixture event, read with the service role (a count of what is really stored). Guarded like every other call here. */
+export async function opsRecords(env, eventId, fetchImpl = fetch) {
+  return call(env, fetchImpl, "GET", `/rest/v1/ops_records?event_id=eq.${uuid(eventId)}&select=id,kind,state,data,created_by&order=created_at.asc`);
+}
+
+/** Deletes one fixture account by its exact id (the second account a test created itself). */
+export async function deleteAccount(env, userId, fetchImpl = fetch) {
+  const { url, serviceKey } = assertLocalTarget(env);
+  const res = await fetchImpl(`${url}/auth/v1/admin/users/${uuid(userId)}`, { method: "DELETE", redirect: "error", headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` } });
+  return res.ok ? 1 : 0;
+}

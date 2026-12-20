@@ -1,6 +1,6 @@
 "use client";
 
-import { getSessionUserId, subscribeSessionUserId } from "@/lib/auth/session-identity";
+import { getRawSessionUserId, getSessionUserId, subscribeSessionUserId } from "@/lib/auth/session-identity";
 
 // Typed-but-unsent drafts that may hold private content (crew availability, credentials, offers) (R1 F6). A draft belongs to ONE signed-in identity, ONE event and ONE record kind,
 // and exists on this device only while that identity is known and the server has just shown it may use that kind. It is never offered to a different account, never while the
@@ -18,8 +18,9 @@ const keyOf = (userId: string, eventId: string, kind: string) => `${PREFIX}${use
 const store = (): Storage | null => { try { return typeof window === "undefined" ? null : window.localStorage; } catch { return null; } };
 const keys = (): string[] => { const s = store(); if (!s) return []; try { return Object.keys(s); } catch { return []; } };
 
-/** Remove every private draft that is not this identity's (all of them when nobody is signed in or the identity is unknown), and every legacy event-only draft. */
-export function purgeDraftsFor(current: string | null) {
+/** Remove every private draft that is not this identity's (all of them when nobody is CONFIRMED signed in; nothing at all while the identity is still unknown), and every legacy event-only draft. */
+export function purgeDraftsFor(current: string | null | undefined) {
+  if (current === undefined) return; // identity not known yet (the page is still loading): a purge "for nobody" would remove everyone's work (KF-03)
   const s = store();
   if (!s) return;
   try {
@@ -34,7 +35,7 @@ let subscribed = false;
 function ensureSubscribed() {
   if (subscribed || typeof window === "undefined") return;
   subscribed = true;
-  subscribeSessionUserId(() => { epoch++; purgeDraftsFor(getSessionUserId()); });
+  subscribeSessionUserId(() => { epoch++; purgeDraftsFor(getRawSessionUserId()); });
 }
 
 /** The draft for this identity, event and kind. `trusted` must be true only while the server has just shown this person may use the kind; otherwise nothing is read. */
