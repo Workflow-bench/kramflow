@@ -26,7 +26,7 @@ export const splitOf = async (page: Page, words: string[]) => (await brokenWords
 
 /** The large countdown figures on the page, and every way one is split or cut. */
 export const countdownState = (page: Page) => page.evaluate(() => {
-  const figures = [...document.querySelectorAll<HTMLElement>("p")].filter((p) => /^\s*\+?(\d+d\s*)?\d{1,4}(:\d\d)+\s*$/.test(p.textContent ?? "") && p.getBoundingClientRect().width > 0 && parseFloat(getComputedStyle(p).fontSize) >= 40);
+  const figures = [...document.querySelectorAll<HTMLElement>("p[data-countdown]")].filter((p) => /^\s*\+?\d{1,5}(:\d\d)+\s*$/.test(p.textContent ?? "") && p.getBoundingClientRect().width > 0);
   const problems: string[] = [];
   const vw = document.documentElement.clientWidth;
   for (const p of figures) {

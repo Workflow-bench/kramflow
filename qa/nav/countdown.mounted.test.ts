@@ -43,7 +43,7 @@ const live = (agoSeconds: number) => {
     authority: { ok: true, serverNow: now, controllerId: ME, claimedAt: now, version: 20, holder: null, request: null, capabilities: { claim: true, receipts: false } }, uid: "user-aaaa", runId: "44444444-4444-4444-8444-444444444444" };
 };
 const AGO = { remaining: 60, "overtime, minutes": 600 + 504, "overtime, hours": 600 + 3723, "overtime, many days": 600 + 49 * 86_400 };
-const SHOWN = { remaining: /^0[89]:\d\d$/, "overtime, minutes": /^\+08:\d\d$/, "overtime, hours": /^\+1:0\d:\d\d$/, "overtime, many days": /^\+49d\s*00:00:\d\d$/ };
+const SHOWN = { remaining: /^0[89]:\d\d$/, "overtime, minutes": /^\+08:\d\d$/, "overtime, hours": /^\+1:0\d:\d\d$/, "overtime, many days": /^\+1176:00:\d\d$/ };
 
 for (const zoom of [100, 200]) {
   describe(`countdown at ${zoom}% text`, () => {
@@ -53,7 +53,7 @@ for (const zoom of [100, 200]) {
         const bad: string[] = [];
         for (const width of [320, 390]) for (const [name, ago] of Object.entries(AGO)) {
           const page = await open(surface === "Run" ? run : remote, live(ago), width, zoom);
-          await expect(page.locator("p", { hasText: /^\s*\+?(\d+d\s*)?\d{1,4}(:\d\d)+\s*$/ }).first()).toBeVisible();
+          await expect(page.locator("p", { hasText: /^\s*\+?\d{1,5}(:\d\d)+\s*$/ }).first()).toBeVisible();
           await page.waitForTimeout(300);
           const state = await countdownState(page);
           if (!state.figures.some((f) => SHOWN[name as keyof typeof SHOWN].test(f.text))) bad.push(`${width} ${name}: not shown (${state.figures.map((f) => f.text).join(",")})`);

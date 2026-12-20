@@ -325,7 +325,7 @@ function OperatorGrid({
       <div className="flex-1 grid grid-cols-[1fr_380px]">
         {program}
         <div className="border-l border-line-soft flex flex-col">
-          <div className="px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] pt-5 pb-4">
+          <div className="px-[min(1rem,5vw)] sm:px-[min(24px,3.75vw)] pt-5 pb-4">
             <LiveDetailsPanel session={session} compact />
           </div>
           <div className="px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] pb-2">
