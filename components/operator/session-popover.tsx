@@ -62,7 +62,7 @@ export function SessionPopover() {
             aria-label={`Active session: ${session ? `${session.dayLabel} · ${session.sessionLabel}` : "none selected"}. Choose which session the displays show`}
             title="Changing this changes the session the displays show. It is not the same as viewing a session in Plan."
             data-session-picker-role="active"
-            className="flex w-full min-h-8 max-md:gap-1 max-md:px-2 max-md:py-0.5 max-md:leading-tight md:w-auto [@media(pointer:coarse)]:min-h-11 items-center gap-1.5 rounded-control border border-line-soft bg-raised/60 px-2.5 py-1 text-console-sm text-primary hover:bg-card-hover transition-colors max-w-[min(13rem,100%)] sm:max-w-[min(22rem,100%)]"
+            className="flex w-full min-h-8 max-md:gap-1 max-md:px-2 max-md:py-0 max-md:leading-[1.15] md:w-auto [@media(pointer:coarse)]:min-h-11 items-center gap-1.5 rounded-control border border-line-soft bg-raised/60 px-2.5 py-1 text-console-sm text-primary hover:bg-card-hover transition-colors max-w-[min(13rem,100%)] sm:max-w-[min(22rem,100%)]"
           >
             <span className="shrink-0 text-console-meta text-muted-2">Active</span>
             <span className="min-w-0 truncate max-md:grow max-md:text-left max-md:overflow-visible max-md:whitespace-normal max-md:[overflow-wrap:break-word]">{session ? `${session.dayLabel} · ${session.sessionLabel}` : "Select session"}</span>
