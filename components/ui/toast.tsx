@@ -7,6 +7,7 @@ import { toastPlacement, visibleToasts } from "@/lib/toast-placement";
 import { CheckCircle2, XCircle, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { UNDO_WINDOW_MS } from "@/lib/cue-delete";
 
 type ToastTone = "success" | "error" | "info";
 
@@ -33,7 +34,8 @@ const ToastContext = createContext<ToastContextValue | null>(null);
 const AUTO_DISMISS_MS = 3500;
 // Longer window when there's an action (e.g. "Undo") to actually click —
 // 3.5s is enough to read a message, not enough to read it, decide, and act.
-const AUTO_DISMISS_WITH_ACTION_MS = 6000;
+// Shared with the cue delete (lib/cue-delete.ts), which sends its DELETE only after this window closes.
+const AUTO_DISMISS_WITH_ACTION_MS = UNDO_WINDOW_MS;
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);

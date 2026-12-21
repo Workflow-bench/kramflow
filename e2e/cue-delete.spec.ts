@@ -1,0 +1,111 @@
+import { test, expect, type Page } from "@playwright/test";
+import { accountId, deleteFixtureEvent, programContacts, programRows } from "../scripts/ci/admin.mjs";
+import { assertLocalTarget } from "../scripts/ci/target-guard.mjs";
+
+// KF-04, against the real app and the real database (the throwaway local stack): deleting a cue and undoing it must leave the cue AND its restricted presenter contact exactly as they
+// were; a delete the server refuses must bring the row back; a delete that goes through is sent once, after the Undo window.
+assertLocalTarget(process.env);
+const email = process.env.E2E_TEST_EMAIL;
+const password = process.env.E2E_TEST_PASSWORD;
+const CONTACT = "kf04-presenter@example.test";
+
+async function signIn(page: Page) {
+  await page.goto("/login");
+  await page.locator("#email").fill(email!);
+  await page.locator("#password").fill(password!);
+  await page.getByRole("button", { name: "Log In" }).click();
+  await page.waitForURL(/\/dashboard|\/e\//);
+}
+async function createEvent(page: Page, name: string): Promise<string> {
+  await page.goto("/dashboard");
+  await page.getByLabel("New event name").fill(name);
+  const created = page.waitForResponse((res) => res.url().endsWith("/api/events") && res.request().method() === "POST");
+  await page.getByRole("button", { name: "Create Event" }).click();
+  const res = await created;
+  expect(res.ok(), `POST /api/events -> ${res.status()}`).toBe(true);
+  const body = await res.json();
+  return (body.event?.id ?? body.id) as string;
+}
+const api = (page: Page, path: string, body: unknown) => page.evaluate(async ([p, b]) => {
+  const r = await fetch(p as string, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
+  return r.status;
+}, [path, body] as const);
+
+test.describe("cue delete and Undo (KF-04)", () => {
+  const events: string[] = [];
+  let owner = "";
+  test.beforeAll(async () => {
+    expect(email && password, "E2E_TEST_EMAIL / E2E_TEST_PASSWORD are not set; run scripts/ci/provision-ci-account.mjs").toBeTruthy();
+    owner = (await accountId(process.env, email!)) ?? "";
+    expect(owner, "the test account does not exist on the local stack").toBeTruthy();
+  });
+  test.afterAll(async () => {
+    for (const id of events.splice(0)) expect(await deleteFixtureEvent(process.env, id, owner), `delete fixture event ${id}`).toBe(1);
+  });
+
+  async function setup(page: Page, label: string) {
+    await signIn(page);
+    const eventId = await createEvent(page, `E2E cue delete ${label} ${Date.now()}`);
+    events.push(eventId);
+    const sessionId = `kf04-${label}-${Date.now()}`;
+    expect(await api(page, "/api/sessions", { eventId, id: sessionId, day_label: "Day 1", session_label: "Main" })).toBe(200);
+    for (const [name, contact] of [["KF04 cue with contact", CONTACT], ["KF04 other cue", null]] as const) {
+      expect(await api(page, "/api/programs", { eventId, sessionId, name, presenter: "Presenter", presenterContact: contact, duration: 5 })).toBeLessThan(300);
+    }
+    const rows = await programRows(process.env, eventId);
+    const target = rows.find((r) => r.name === "KF04 cue with contact")!;
+    expect(target, "the fixture cue exists").toBeTruthy();
+    expect(await programContacts(process.env, eventId), "the contact is stored in the restricted table").toEqual([{ program_id: target.id, presenter_contact: CONTACT }]);
+    await page.goto(`/e/${eventId}/operator/cue-sheet?session=${encodeURIComponent(sessionId)}`);
+    await expect(page.locator("[data-row-id]").filter({ hasText: "KF04 cue with contact" })).toHaveCount(1);
+    return { eventId, target, sessionId };
+  }
+  async function deleteCue(page: Page) {
+    await page.getByRole("button", { name: "Actions for KF04 cue with contact" }).click();
+    await page.getByRole("menuitem", { name: "Delete cue" }).click();
+    await expect(page.locator("[data-row-id]").filter({ hasText: "KF04 cue with contact" })).toHaveCount(0);
+    await expect(page.locator("[data-toast-region]")).toContainText("Cue deleted");
+  }
+
+  test("delete then Undo inside the window: no DELETE is ever sent, and the cue and its presenter contact are exactly as before", async ({ page }) => {
+    const { eventId, target } = await setup(page, "undo");
+    const sent: string[] = [];
+    page.on("request", (r) => { if (r.method() === "DELETE" && r.url().includes("/api/programs/")) sent.push(r.url()); });
+    await deleteCue(page);
+    await page.waitForTimeout(5400); // late in the window, where the old code had already sent the DELETE
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(page.locator("[data-row-id]").filter({ hasText: "KF04 cue with contact" })).toHaveCount(1);
+    await page.waitForTimeout(3000); // well past the window
+    expect(sent).toEqual([]);
+    expect((await programRows(process.env, eventId)).map((r) => r.id)).toContain(target.id);
+    expect(await programContacts(process.env, eventId)).toEqual([{ program_id: target.id, presenter_contact: CONTACT }]);
+    await page.reload();
+    await expect(page.locator("[data-row-id]").filter({ hasText: "KF04 cue with contact" })).toHaveCount(1);
+  });
+
+  test("a refused delete brings the row back with a message, and the database is untouched", async ({ page }) => {
+    const { eventId, target } = await setup(page, "refused");
+    await page.route(/\/api\/programs\/[^/?]+\?/, (route) => (route.request().method() === "DELETE" ? route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ ok: false, error: "forbidden" }) }) : route.continue()));
+    await deleteCue(page);
+    await expect(page.locator("[data-row-id]").filter({ hasText: "KF04 cue with contact" })).toHaveCount(1, { timeout: 15_000 });
+    await expect(page.locator("[data-toast-region]")).toContainText("permission");
+    expect((await programRows(process.env, eventId)).map((r) => r.id)).toContain(target.id);
+    expect(await programContacts(process.env, eventId)).toEqual([{ program_id: target.id, presenter_contact: CONTACT }]);
+  });
+
+  test("a delete that goes through is sent once, only after the window; Undo is gone and the cue stays deleted after a reload", async ({ page }) => {
+    const { eventId, target } = await setup(page, "sent");
+    const sent: { at: number; status: number }[] = [];
+    const t0 = Date.now();
+    page.on("response", (r) => { if (r.request().method() === "DELETE" && r.url().includes("/api/programs/")) sent.push({ at: Date.now() - t0, status: r.status() }); });
+    await deleteCue(page);
+    await expect.poll(() => sent.length, { timeout: 15_000 }).toBe(1);
+    expect(sent[0].status).toBe(200);
+    expect(sent[0].at, "the DELETE is not sent before the 6 s Undo window has closed").toBeGreaterThanOrEqual(6000);
+    await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+    expect((await programRows(process.env, eventId)).map((r) => r.id)).not.toContain(target.id);
+    await page.reload();
+    await expect(page.locator("[data-row-id]").filter({ hasText: "KF04 cue with contact" })).toHaveCount(0);
+    expect(sent).toHaveLength(1);
+  });
+});

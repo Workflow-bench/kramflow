@@ -5,3 +5,6 @@ export function accountId(env: Env, email: string, fetchImpl?: typeof fetch): Pr
 export function deleteFixtureEvent(env: Env, eventId: string, ownerId: string, fetchImpl?: typeof fetch): Promise<number>;
 export function opsRecords(env: Env, eventId: string, fetchImpl?: typeof fetch): Promise<{ id: string; kind: string; state: string | null; data: Record<string, unknown>; created_by: string | null }[]>;
 export function deleteAccount(env: Env, userId: string, fetchImpl?: typeof fetch): Promise<number>;
+
+export function programRows(env: Record<string, string | undefined>, eventId: string, fetchImpl?: typeof fetch): Promise<{ id: string; name: string; session_id: string; sort_order: number; version: number }[]>;
+export function programContacts(env: Record<string, string | undefined>, eventId: string, fetchImpl?: typeof fetch): Promise<{ program_id: string; presenter_contact: string }[]>;

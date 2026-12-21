@@ -46,6 +46,16 @@ export async function opsRecords(env, eventId, fetchImpl = fetch) {
   return call(env, fetchImpl, "GET", `/rest/v1/ops_records?event_id=eq.${uuid(eventId)}&select=id,kind,state,data,created_by&order=created_at.asc`);
 }
 
+/** The cue rows of one fixture event, read with the service role (what is really stored). */
+export async function programRows(env, eventId, fetchImpl = fetch) {
+  return call(env, fetchImpl, "GET", `/rest/v1/programs?event_id=eq.${uuid(eventId)}&select=id,name,session_id,sort_order,version&order=sort_order.asc`);
+}
+
+/** The restricted presenter-contact rows of one fixture event (program_contacts has no policy for ordinary readers of other events). */
+export async function programContacts(env, eventId, fetchImpl = fetch) {
+  return call(env, fetchImpl, "GET", `/rest/v1/program_contacts?event_id=eq.${uuid(eventId)}&select=program_id,presenter_contact`);
+}
+
 /** Deletes one fixture account by its exact id (the second account a test created itself). */
 export async function deleteAccount(env, userId, fetchImpl = fetch) {
   const { url, serviceKey } = assertLocalTarget(env);
