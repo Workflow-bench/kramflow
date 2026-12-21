@@ -73,7 +73,7 @@ test.describe("cue delete and Undo (KF-04)", () => {
     page.on("request", (r) => { if (r.method() === "DELETE" && r.url().includes("/api/programs/")) sent.push(r.url()); });
     await deleteCue(page);
     await page.waitForTimeout(5400); // late in the window, where the old code had already sent the DELETE
-    await page.getByRole("button", { name: "Undo" }).click();
+    await page.locator("[data-toast-region]").getByRole("button", { name: "Undo" }).click(); // scoped: the event switcher label also contains "undo"
     await expect(page.locator("[data-row-id]").filter({ hasText: "KF04 cue with contact" })).toHaveCount(1);
     await page.waitForTimeout(3000); // well past the window
     expect(sent).toEqual([]);
@@ -102,7 +102,7 @@ test.describe("cue delete and Undo (KF-04)", () => {
     await expect.poll(() => sent.length, { timeout: 15_000 }).toBe(1);
     expect(sent[0].status).toBe(200);
     expect(sent[0].at, "the DELETE is not sent before the 6 s Undo window has closed").toBeGreaterThanOrEqual(6000);
-    await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+    await expect(page.locator("[data-toast-region]").getByRole("button", { name: "Undo" })).toHaveCount(0);
     expect((await programRows(process.env, eventId)).map((r) => r.id)).not.toContain(target.id);
     await page.reload();
     await expect(page.locator("[data-row-id]").filter({ hasText: "KF04 cue with contact" })).toHaveCount(0);
