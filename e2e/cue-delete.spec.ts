@@ -40,7 +40,8 @@ test.describe("cue delete and Undo (KF-04)", () => {
     owner = (await accountId(process.env, email!)) ?? "";
     expect(owner, "the test account does not exist on the local stack").toBeTruthy();
   });
-  test.afterAll(async () => {
+  // After EACH test, not at the end: the free tier allows 3 events per account, and the fourth create is refused (403), so events must not pile up across tests.
+  test.afterEach(async () => {
     for (const id of events.splice(0)) expect(await deleteFixtureEvent(process.env, id, owner), `delete fixture event ${id}`).toBe(1);
   });
 
