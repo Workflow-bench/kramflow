@@ -76,6 +76,10 @@ jobs:
           echo "migrations applied: $(docker exec supabase_db_kramflow-ci psql -U postgres -At -c 'select count(*) from supabase_migrations.schema_migrations') of $(ls supabase/migrations/*.sql | wc -l)"
           test "$(docker exec supabase_db_kramflow-ci psql -U postgres -At -c 'select count(*) from supabase_migrations.schema_migrations')" = "$(ls supabase/migrations/*.sql | wc -l)"
 
+      # SQL checks on the real database (the isolated local stack only): role matrix on the real policies, atomic delete with a failure injected between the steps, restore, group delete, permanent deletion.
+      - name: SQL checks (KF-05, local stack)
+        run: docker exec -i supabase_db_kramflow-ci psql -U postgres -v ON_ERROR_STOP=1 -q < supabase/tests/trash_presenter_contact.sql
+
       - name: Build
         run: |
           set -a; . "$CI_ENV_FILE"; set +a
@@ -154,10 +158,66 @@ jobs:
         if: ${{ !cancelled() }}
         run: node scripts/ci/assert-skips.mjs "$RUNNER_TEMP/vitest-inter.json"
 
-  # Branch protection requires the check named `ci`. It succeeds only when both jobs above succeeded: a failed, cancelled
+  # The upgrade path for the newest migration: a stack built WITHOUT it (an existing schema with data from the previous release), then the migration is applied on top, then checked. Local stack only.
+  migration-upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      STACK_DIR: ${{ github.workspace }}/../kf-upgrade-stack
+      HELD: 20261220090000_trash_keeps_presenter_contact.sql
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: 3.0.0
+
+      - name: Start the previous schema
+        timeout-minutes: 15
+        run: |
+          node scripts/ci/local-stack.mjs prepare "$STACK_DIR" --hold "$HELD"
+          if ! supabase start --workdir "$STACK_DIR" -x studio,imgproxy,edge-runtime,logflare,vector,mailpit,postgres-meta,supavisor,storage-api > "$RUNNER_TEMP/supabase-start.log" 2>&1; then
+            grep -viE "key|secret|token|jwt|password|postgresql://" "$RUNNER_TEMP/supabase-start.log" | tail -60
+            exit 1
+          fi
+          echo "migrations applied before: $(docker exec supabase_db_kramflow-ci psql -U postgres -At -c 'select count(*) from supabase_migrations.schema_migrations') (files: $(ls supabase/migrations/*.sql | wc -l), one held back)"
+          test "$(docker exec supabase_db_kramflow-ci psql -U postgres -At -c 'select count(*) from supabase_migrations.schema_migrations')" = "$(( $(ls supabase/migrations/*.sql | wc -l) - 1 ))"
+
+      - name: Seed data the previous release left behind
+        run: docker exec -i supabase_db_kramflow-ci psql -U postgres -v ON_ERROR_STOP=1 -q < supabase/tests/upgrade/trash_contact_before.sql
+
+      - name: Apply the new migration on top
+        run: |
+          cp "supabase/migrations/$HELD" "$STACK_DIR/supabase/migrations/$HELD"
+          supabase migration up --workdir "$STACK_DIR" --local > "$RUNNER_TEMP/migration-up.log" 2>&1 || { grep -viE "key|secret|token|jwt|password|postgresql://" "$RUNNER_TEMP/migration-up.log" | tail -40; exit 1; }
+          echo "migrations applied after: $(docker exec supabase_db_kramflow-ci psql -U postgres -At -c 'select count(*) from supabase_migrations.schema_migrations') of $(ls supabase/migrations/*.sql | wc -l)"
+          test "$(docker exec supabase_db_kramflow-ci psql -U postgres -At -c 'select count(*) from supabase_migrations.schema_migrations')" = "$(ls supabase/migrations/*.sql | wc -l)"
+
+      - name: Check the upgraded database
+        run: docker exec -i supabase_db_kramflow-ci psql -U postgres -v ON_ERROR_STOP=1 -q < supabase/tests/upgrade/trash_contact_after.sql
+
+      - name: Run the migration again (it must be harmless) and repeat the SQL checks
+        run: |
+          docker exec -i supabase_db_kramflow-ci psql -U postgres -v ON_ERROR_STOP=1 -q < "supabase/migrations/$HELD"
+          docker exec -i supabase_db_kramflow-ci psql -U postgres -v ON_ERROR_STOP=1 -q < supabase/tests/trash_presenter_contact.sql
+
+      - name: Remove the local stack
+        if: always()
+        run: |
+          if [ -d "$STACK_DIR/supabase" ]; then supabase stop --workdir "$STACK_DIR" --no-backup > /dev/null 2>&1 || echo "::warning::supabase stop failed"; fi
+          echo "containers left: $(docker ps -a --format '{{.Names}}' | grep -c kramflow-ci || true)"
+          echo "volumes left: $(docker volume ls --format '{{.Name}}' | grep -c kramflow-ci || true)"
+
+  # Branch protection requires the check named `ci`. It succeeds only when every job above succeeded: a failed, cancelled
   # or skipped job fails it.
   ci:
-    needs: [unit-e2e, browser]
+    needs: [unit-e2e, browser, migration-upgrade]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -166,6 +226,7 @@ jobs:
         env:
           UNIT_E2E: ${{ needs.unit-e2e.result }}
           BROWSER: ${{ needs.browser.result }}
+          UPGRADE: ${{ needs.migration-upgrade.result }}
         run: |
-          echo "unit-e2e=$UNIT_E2E browser=$BROWSER"
-          test "$UNIT_E2E" = success && test "$BROWSER" = success
+          echo "unit-e2e=$UNIT_E2E browser=$BROWSER migration-upgrade=$UPGRADE"
+          test "$UNIT_E2E" = success && test "$BROWSER" = success && test "$UPGRADE" = success

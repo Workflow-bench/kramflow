@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
-import { accountId, addCollaborator, createAccount, deleteAccount, deleteFixtureEvent, programContacts, programRows } from "../scripts/ci/admin.mjs";
+import { accountId, addCollaborator, createAccount, programContacts, programRows } from "../scripts/ci/admin.mjs";
+import { createFixtureLedger } from "../scripts/ci/fixture-ledger.mjs";
 import { assertLocalTarget } from "../scripts/ci/target-guard.mjs";
 
 // KF-04, against the real app and the real database (the throwaway local stack): deleting a cue and undoing it must leave the cue AND its restricted presenter contact exactly as they
@@ -33,22 +34,24 @@ const api = (page: Page, path: string, body: unknown) => page.evaluate(async ([p
 }, [path, body] as const);
 
 test.describe("cue delete and Undo (KF-04)", () => {
-  const events: string[] = [];
+  let ledger: ReturnType<typeof createFixtureLedger>;
   let owner = "";
   test.beforeAll(async () => {
     expect(email && password, "E2E_TEST_EMAIL / E2E_TEST_PASSWORD are not set; run scripts/ci/provision-ci-account.mjs").toBeTruthy();
     owner = (await accountId(process.env, email!)) ?? "";
     expect(owner, "the test account does not exist on the local stack").toBeTruthy();
+    ledger = createFixtureLedger(process.env, owner);
   });
   // After EACH test, not at the end: the free tier allows 3 events per account, and the fourth create is refused (403), so events must not pile up across tests.
+  // Playwright runs afterEach after a FAILED test too. The ledger removes only the events and accounts this test recorded, by exact id, and reports every removal that failed.
   test.afterEach(async () => {
-    for (const id of events.splice(0)) expect(await deleteFixtureEvent(process.env, id, owner), `delete fixture event ${id}`).toBe(1);
+    await ledger.cleanup();
   });
 
   async function setup(page: Page, label: string) {
     await signIn(page);
     const eventId = await createEvent(page, `E2E cue delete ${label} ${Date.now()}`);
-    events.push(eventId);
+    ledger.recordEvent(eventId);
     const sessionId = `kf04-${label}-${Date.now()}`;
     expect(await api(page, "/api/sessions", { eventId, id: sessionId, day_label: "Day 1", session_label: "Main" })).toBe(200);
     for (const [name, contact] of [["KF04 cue with contact", CONTACT], ["KF04 other cue", null]] as const) {
@@ -115,8 +118,8 @@ test.describe("cue delete and Undo (KF-04)", () => {
     const { eventId, target, sessionId } = await setup(page, "viewer");
     const vEmail = `e2e-viewer-${randomUUID().slice(0, 8)}@kramflow.test`;
     const vPassword = `E2E-${randomUUID()}`;
-    const vId = await createAccount(process.env, { email: vEmail, password: vPassword });
-    try {
+    const vId = ledger.recordAccount(await createAccount(process.env, { email: vEmail, password: vPassword }));
+    {
       expect(await addCollaborator(process.env, eventId, vId, vEmail, "viewer")).toBe(1);
       const ctx = await browser.newContext();
       const v = await ctx.newPage();
@@ -137,8 +140,6 @@ test.describe("cue delete and Undo (KF-04)", () => {
       expect((await programRows(process.env, eventId)).map((r) => r.id)).toContain(target.id);
       expect(await programContacts(process.env, eventId)).toEqual([{ program_id: target.id, presenter_contact: CONTACT }]);
       await ctx.close();
-    } finally {
-      expect(await deleteAccount(process.env, vId), "delete the viewer fixture account").toBe(1);
     }
   });
 });

@@ -34,6 +34,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ eve
     case "room_deleted": return NextResponse.json({ ok: false, code: "auditorium_deleted", error: "The room this cue used was deleted, so it can't be put back yet. Restore the room in Settings, Auditoriums, then restore the cue. Nothing was changed." }, { status: 409 });
     case "id_in_use": return NextResponse.json({ ok: false, error: "A cue with that identity already exists." }, { status: 409 });
     case "disabled": return NextResponse.json({ ok: false, error: "Restoring deleted cues isn't enabled on this database yet." }, { status: 501 });
-    default: return NextResponse.json({ ok: false, error: "Couldn't restore. Nothing was changed." }, { status: 500 });
+    default: return NextResponse.json({ ok: false, error: r.kind === "error" && r.stuck ? "Couldn't restore. The deleted cue and its presenter contact are still saved, but this entry could not be released for another try yet. Try again in a moment." : "Couldn't restore. Nothing was changed." }, { status: 500 });
   }
 }

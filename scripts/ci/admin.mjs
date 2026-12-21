@@ -64,9 +64,10 @@ export async function deleteAccount(env, userId, fetchImpl = fetch) {
 }
 
 /** Makes an existing fixture account a member of one fixture event with the given role ("viewer" or "editor"). Rows go away with the event or the account (cascade). */
-export async function addCollaborator(env, eventId, userId, email, role, fetchImpl = fetch) {
+export async function addCollaborator(env, eventId, userId, email, role, fetchImpl = fetch, status = "accepted") {
   if (role !== "viewer" && role !== "editor") throw new Error("not a role");
-  const rows = await call(env, fetchImpl, "POST", "/rest/v1/event_collaborators", { event_id: uuid(eventId), user_id: uuid(userId), role, invited_email: String(email) });
+  if (status !== "accepted" && status !== "pending") throw new Error("not a status");
+  const rows = await call(env, fetchImpl, "POST", "/rest/v1/event_collaborators", { event_id: uuid(eventId), user_id: uuid(userId), role, status, invited_email: String(email) });
   return rows.length;
 }
 
@@ -78,4 +79,12 @@ export async function trashEntries(env, eventId, fetchImpl = fetch) {
 /** Full cue rows of one fixture event (every column, including the presenter_contact column, which is null once the restricted table exists). */
 export async function programRowsFull(env, eventId, fetchImpl = fetch) {
   return call(env, fetchImpl, "GET", `/rest/v1/programs?event_id=eq.${uuid(eventId)}&select=*&order=sort_order.asc`);
+}
+
+/** Everything the event wrote into its history and activity log, as one string (so a test can prove a value never appears in it). Service role, guarded. */
+export async function eventHistoryText(env, eventId, fetchImpl = fetch) {
+  const id = uuid(eventId);
+  const history = await call(env, fetchImpl, "GET", `/rest/v1/object_history?event_id=eq.${id}&select=*`);
+  const activity = await call(env, fetchImpl, "GET", `/rest/v1/activity_log?event_id=eq.${id}&select=*`);
+  return JSON.stringify({ history, activity });
 }

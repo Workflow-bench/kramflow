@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { notEnabled } from "@/lib/server/db-errors";
+import { missingFunction, notEnabled } from "@/lib/server/db-errors";
+import { readAuthorizedContact } from "@/lib/server/contacts";
 
 // Deleted-cue recovery (KF-064, 122). Prepared migration 20261102090000_p2_editorial.sql; UNAPPLIED. The snapshot is the row as it was; restoring
 // puts it back as an EDITORIAL cue at the end of its show with the NEXT version after the one it had (monotonic, so no earlier form can match it). It never replays anything that happened live (a cue that went on
@@ -13,10 +14,10 @@ import { notEnabled } from "@/lib/server/db-errors";
 type Row = Record<string, unknown>;
 export interface TrashEntry { id: string; programId: string; name: string; sessionId: string | null; deletedByName: string | null; deletedAt: string }
 
-export async function snapshotToTrash(client: SupabaseClient, a: { eventId: string; row: Row; userId: string; userName: string; presenterContact?: string | null }): Promise<"saved" | "disabled" | "failed"> {
+export async function snapshotToTrash(client: SupabaseClient, a: { eventId: string; row: Row; userId: string; userName: string; presenterContact?: string | null; trashId?: string }): Promise<"saved" | "disabled" | "failed"> {
   // The row's own presenter_contact is null once the restricted table exists; the authorized read is passed in and kept in the snapshot so a restore can put it back.
   const snapshot = a.presenterContact && a.presenterContact.trim() ? { ...a.row, presenter_contact: a.presenterContact } : a.row;
-  const { error } = await client.from("program_trash").insert({ id: crypto.randomUUID(), event_id: a.eventId, program_id: a.row.id, session_id: (a.row.session_id as string | null) ?? null, snapshot, deleted_by: a.userId, deleted_by_name: a.userName.slice(0, 120) });
+  const { error } = await client.from("program_trash").insert({ id: a.trashId ?? crypto.randomUUID(), event_id: a.eventId, program_id: a.row.id, session_id: (a.row.session_id as string | null) ?? null, snapshot, deleted_by: a.userId, deleted_by_name: a.userName.slice(0, 120) });
   if (!error) return "saved";
   return notEnabled(error) ? "disabled" : "failed";
 }
@@ -80,9 +81,56 @@ export async function restoreFromTrash(client: SupabaseClient, a: { eventId: str
   // delete, can never match it again. Restarting at 1 would have let an obsolete version-1 form overwrite the restored cue. Versions only ever go up across delete/restore cycles.
   const ins = await client.from("programs").insert({ ...snap, sort_order: next, version: restoredVersion });
   if (ins.error) {
-    // Put the claim back so it can be tried again. If even that fails the entry stays claimed: say so rather than pretend it can be retried.
-    const back = await client.from("program_trash").update({ restored_at: null, restored_by: null }).eq("id", a.trashId);
-    return back.error ? { kind: "error", stuck: true } : { kind: "error" };
+    // The insert is ONE statement: the row and the trigger that stores its presenter contact commit or fail together, so a failed insert leaves neither. The snapshot (with its contact) is never deleted by a
+    // restore, so nothing is lost either way. Put the claim back so it can be tried again. If even that fails the entry stays claimed (its snapshot is still in the table): say so rather than pretend it can be retried.
+    const back = await client.from("program_trash").update({ restored_at: null, restored_by: null }).eq("id", a.trashId).eq("event_id", a.eventId);
+    if (back.error) return { kind: "error", stuck: true };
+    // A cue with that identity appeared between the check and the insert (a second restore of the same cue, or a new cue): a conflict, not a failure. The snapshot stays restorable.
+    return ins.error.code === "23505" ? { kind: "id_in_use" } : { kind: "error" };
   }
   return { kind: "restored", programId: snap.id as string, placement };
+}
+
+// KF-05 atomicity. Deleting a cue is three things: read its restricted contact, write the snapshot, delete the row. They must stand or fall together.
+//  - Where the prepared function delete_program_to_trash exists, all three run in ONE database transaction: any failure rolls the others back, so there is no state with a snapshot but a live cue, a deleted cue
+//    but no snapshot, or a contact lost.
+//  - Where it does not (a database without the migration), the steps run in order and a failed delete REMOVES the snapshot it just wrote (by its exact id), so no orphan is left. If that cleanup itself fails
+//    the answer says so (cleanup: "failed") instead of pretending nothing is left behind.
+export type DeleteToTrash =
+  | { kind: "deleted"; restorable: boolean; atomic: boolean }
+  | { kind: "not_found" }
+  | { kind: "contact_unreadable" }
+  | { kind: "error"; cleanup: "none" | "removed" | "failed" };
+
+export async function deleteCueToTrash(client: SupabaseClient, a: { eventId: string; programId: string; userId: string; userName: string }): Promise<DeleteToTrash> {
+  const viaFn = await client.rpc("delete_program_to_trash", { p_id: a.programId, p_event_id: a.eventId, p_user: a.userId, p_user_name: a.userName.slice(0, 120) });
+  if (!viaFn.error) {
+    const status = (viaFn.data as { status?: string } | null)?.status;
+    if (status === "ok") return { kind: "deleted", restorable: true, atomic: true };
+    if (status === "not_found") return { kind: "not_found" };
+    return { kind: "error", cleanup: "none" };
+  }
+  if (!missingFunction(viaFn.error) && !notEnabled(viaFn.error)) return { kind: "error", cleanup: "none" }; // the transaction rolled back as one: nothing changed
+  // Fallback: the function is not installed.
+  const found = await client.from("programs").select("*").eq("id", a.programId).eq("event_id", a.eventId).maybeSingle();
+  if (found.error) return { kind: "error", cleanup: "none" };
+  const existing = found.data as Row | null;
+  let trashId: string | null = null;
+  let snap: "saved" | "disabled" | "failed" = "disabled";
+  if (existing) {
+    const read = await readAuthorizedContact(client, a.eventId, a.programId, existing.presenter_contact as string | null | undefined);
+    if (!read.ok) return { kind: "contact_unreadable" };
+    trashId = crypto.randomUUID();
+    snap = await snapshotToTrash(client, { eventId: a.eventId, row: existing, userId: a.userId, userName: a.userName, presenterContact: read.value, trashId });
+  }
+  const del = await client.rpc("delete_program", { p_id: a.programId, p_event_id: a.eventId });
+  if (del.error) {
+    let cleanup: "none" | "removed" | "failed" = "none";
+    if (snap === "saved" && trashId) {
+      const gone = await client.from("program_trash").delete().eq("id", trashId).eq("event_id", a.eventId).select("id");
+      cleanup = gone.error || !gone.data?.length ? "failed" : "removed";
+    }
+    return { kind: "error", cleanup };
+  }
+  return { kind: "deleted", restorable: snap === "saved", atomic: false };
 }

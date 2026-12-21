@@ -8,7 +8,7 @@ import { programUpdateSchema, toProgramRow, type ProgramInput } from "@/lib/vali
 import { mergeFields } from "@/lib/plan/field-merge";
 import { casUpdateProgram } from "@/lib/server/program-write";
 import { readAuthorizedContact } from "@/lib/server/contacts";
-import { snapshotToTrash } from "@/lib/server/trash";
+import { deleteCueToTrash } from "@/lib/server/trash";
 import { appendHistory } from "@/lib/server/object-history";
 import { getUserDisplayName } from "@/lib/server/user-display-name";
 import { requiredFieldRefusal } from "@/lib/server/cue-form-policy";
@@ -186,27 +186,17 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
   const supabase = supabaseAdmin();
   const locked = await lockGuard(supabase, auth.eventId, [id], auth.userId);
   if (locked) return locked;
-  // Captured before delete_program runs — the row (and its name) is gone
-  // afterward, and the activity entry should say what was removed, not
-  // just that something was.
-  const { data: existing } = await supabase.from("programs").select("*").eq("id", id).eq("event_id", auth.eventId).maybeSingle();
-  // KF-064: keep a snapshot so the cue can be restored. If the safety net cannot be written the delete still proceeds (the existing undo toast is
-  // unchanged) and the answer says restore is not available for this one; it never claims a restore point that does not exist.
   const actorName = await getUserDisplayName(supabase, auth.userId);
-  // KF-05: the presenter contact is erased with the cue (restricted table), so it is read now and kept in the snapshot. If it cannot be read the delete does not go ahead: a restore that silently lacks the
-  // contact is worse than asking the person to try again, and nothing has been changed yet.
-  let presenterContact: string | null = null;
-  if (existing) {
-    const read = await readAuthorizedContact(supabase, auth.eventId, id, (existing as { presenter_contact?: string | null }).presenter_contact);
-    if (!read.ok) return NextResponse.json({ ok: false, error: "Couldn't read this cue's presenter contact, so nothing was deleted. Try again in a moment." }, { status: 503 });
-    presenterContact = read.value;
+  // KF-05: the name for the activity entry is read first (the row is gone afterwards). The contact read, the snapshot and the delete are ONE operation (deleteCueToTrash): in a single database transaction where
+  // the prepared function exists, otherwise in order with the snapshot removed again if the delete fails. If the contact cannot be read nothing is deleted.
+  const { data: existing } = await supabase.from("programs").select("name").eq("id", id).eq("event_id", auth.eventId).maybeSingle();
+  const done = await deleteCueToTrash(supabase, { eventId: auth.eventId, programId: id, userId: auth.userId, userName: actorName });
+  if (done.kind === "contact_unreadable") return NextResponse.json({ ok: false, error: "Couldn't read this cue's presenter contact, so nothing was deleted. Try again in a moment." }, { status: 503 });
+  if (done.kind === "error" || done.kind === "not_found") {
+    if (done.kind === "error") console.error("cue delete failed", { cleanup: done.cleanup });
+    return NextResponse.json({ ok: false, error: done.kind === "not_found" ? "That cue is already gone." : "Something went wrong. Nothing was deleted. Try again." }, { status: done.kind === "not_found" ? 404 : 500 });
   }
-  const trash = existing ? await snapshotToTrash(supabase, { eventId: auth.eventId, row: existing as Record<string, unknown>, userId: auth.userId, userName: actorName, presenterContact }) : "disabled";
-  const { error } = await supabase.rpc("delete_program", { p_id: id, p_event_id: auth.eventId });
-  if (error) {
-    console.error(error);
-    return NextResponse.json({ ok: false, error: "Something went wrong. Try again." }, { status: 500 });
-  }
+  const trash = done.restorable ? "saved" : "disabled";
   await logActivityAs(supabase, auth.eventId, auth.userId, "programDelete", `Removed "${(existing as { name?: string } | null)?.name ?? "an item"}" from the cue sheet`);
   await appendHistory(supabase, { eventId: auth.eventId, kind: "cue", objectId: id, action: "delete", actorId: auth.userId, actorName, summary: `Deleted "${(existing as { name?: string } | null)?.name ?? "a cue"}"${trash === "saved" ? " (restorable)" : ""}` });
   return NextResponse.json({ ok: true, restorable: trash === "saved" });
