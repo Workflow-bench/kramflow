@@ -43,3 +43,71 @@ describe("cue delete: the DELETE is judged by the server's answer (KF-04)", () =
     expect(await sendDeletes(["x"], "e", { fetchImpl: answer("network") })).toEqual([{ id: "x", verdict: "unknown", status: null }]);
   });
 });
+
+import { ATTEMPT_TTL_MS, attemptNotice, recordDeleteAttempts, settleDeleteAttempts, type DeleteAttempt } from "./cue-delete";
+
+function memoryStorage() {
+  const m = new Map<string, string>();
+  return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k), m };
+}
+const att = (id: string, sessionId = "s1", at = 1000): DeleteAttempt => ({ id, name: `Cue ${id}`, sessionId, at });
+
+describe("attempted dispatch versus confirmed deletion (KF-04)", () => {
+  it("a cue the server no longer has was deleted; one it still has was not", () => {
+    const st = memoryStorage();
+    recordDeleteAttempts(st, "e1", [att("a"), att("b")]);
+    const out = settleDeleteAttempts(st, "e1", "s1", new Set(["b", "c"]), 2000);
+    expect(out.confirmed.map((a) => a.id)).toEqual(["a"]);
+    expect(out.stillThere.map((a) => a.id)).toEqual(["b"]);
+    expect(attemptNotice(out)).toMatch(/"Cue b" did not go through/);
+  });
+  it("reports nothing when every attempt is confirmed", () => {
+    const st = memoryStorage();
+    recordDeleteAttempts(st, "e1", [att("a")]);
+    expect(attemptNotice(settleDeleteAttempts(st, "e1", "s1", new Set(), 2000))).toBeNull();
+  });
+  it("reports each outcome once: a second load of the same session finds nothing to settle", () => {
+    const st = memoryStorage();
+    recordDeleteAttempts(st, "e1", [att("a")]);
+    expect(settleDeleteAttempts(st, "e1", "s1", new Set(["a"]), 2000).stillThere).toHaveLength(1);
+    const again = settleDeleteAttempts(st, "e1", "s1", new Set(["a"]), 3000);
+    expect(again.stillThere).toHaveLength(0);
+    expect(again.confirmed).toHaveLength(0);
+  });
+  it("repeated reloads merge into one record, newest wins", () => {
+    const st = memoryStorage();
+    recordDeleteAttempts(st, "e1", [att("a", "s1", 1000)]);
+    recordDeleteAttempts(st, "e1", [att("a", "s1", 1500), att("b")]);
+    const out = settleDeleteAttempts(st, "e1", "s1", new Set(["a", "b"]), 2000);
+    expect(out.stillThere.map((a) => a.id).sort()).toEqual(["a", "b"]);
+  });
+  it("another session's record is kept untouched until that session is opened", () => {
+    const st = memoryStorage();
+    recordDeleteAttempts(st, "e1", [att("a", "s1"), att("x", "s2")]);
+    settleDeleteAttempts(st, "e1", "s1", new Set(), 2000);
+    const later = settleDeleteAttempts(st, "e1", "s2", new Set(["x"]), 2500);
+    expect(later.stillThere.map((a) => a.id)).toEqual(["x"]);
+  });
+  it("a record older than the lifetime is dropped without a notice", () => {
+    const st = memoryStorage();
+    recordDeleteAttempts(st, "e1", [att("a", "s1", 1000)]);
+    const out = settleDeleteAttempts(st, "e1", "s1", new Set(["a"]), 1000 + ATTEMPT_TTL_MS + 1);
+    expect(out.stillThere).toHaveLength(0);
+    expect(st.m.size).toBe(0);
+  });
+  it("another event's record is never read", () => {
+    const st = memoryStorage();
+    recordDeleteAttempts(st, "e1", [att("a")]);
+    expect(settleDeleteAttempts(st, "e2", "s1", new Set(["a"]), 2000).stillThere).toHaveLength(0);
+    expect(st.m.size).toBe(1);
+  });
+  it("broken storage never throws", () => {
+    const bad = { getItem: () => { throw new Error("x"); }, setItem: () => { throw new Error("x"); }, removeItem: () => { throw new Error("x"); } };
+    expect(() => recordDeleteAttempts(bad, "e1", [att("a")])).not.toThrow();
+    expect(settleDeleteAttempts(bad, "e1", "s1", new Set(), 2000)).toEqual({ confirmed: [], stillThere: [] });
+  });
+  it("names are clipped for many cues", () => {
+    const out = { confirmed: [], stillThere: [att("a"), att("b"), att("c"), att("d")] };
+    expect(attemptNotice(out)).toMatch(/"Cue a", "Cue b" and 2 more/);
+  });
+});

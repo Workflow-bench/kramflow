@@ -6,4 +6,12 @@ export const toastPlacement = (pathname: string | null | undefined): ToastPlacem
 
 /** On a caller screen at most this many messages are shown at once, each clamped to two lines, so the stack can never reach down over Go or Next (KF-044). The rest are not lost: they time out as usual. */
 export const MAX_CALLER_TOASTS = 2;
-export const visibleToasts = <T,>(items: readonly T[], placement: ToastPlacement): T[] => (placement === "top-right" ? items.slice(-MAX_CALLER_TOASTS) : [...items]);
+/**
+ * A toast that carries an action (Undo, Take Over) is never hidden by this cap: hiding it would take the action away before its time ran out (KF-04). Only plain messages are capped.
+ * `isPinned` says which items carry an action; without it every item counts as plain.
+ */
+export const visibleToasts = <T,>(items: readonly T[], placement: ToastPlacement, isPinned: (item: T) => boolean = () => false): T[] => {
+  if (placement !== "top-right") return [...items];
+  const plain = items.filter((i) => !isPinned(i)).slice(-MAX_CALLER_TOASTS);
+  return items.filter((i) => isPinned(i) || plain.includes(i));
+};

@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
-import { accountId, deleteFixtureEvent, programContacts, programRows } from "../scripts/ci/admin.mjs";
+import { randomUUID } from "node:crypto";
+import { accountId, addCollaborator, createAccount, deleteAccount, deleteFixtureEvent, programContacts, programRows } from "../scripts/ci/admin.mjs";
 import { assertLocalTarget } from "../scripts/ci/target-guard.mjs";
 
 // KF-04, against the real app and the real database (the throwaway local stack): deleting a cue and undoing it must leave the cue AND its restricted presenter contact exactly as they
@@ -83,7 +84,7 @@ test.describe("cue delete and Undo (KF-04)", () => {
     await expect(page.locator("[data-row-id]").filter({ hasText: "KF04 cue with contact" })).toHaveCount(1);
   });
 
-  test("a refused delete brings the row back with a message, and the database is untouched", async ({ page }) => {
+  test("CONTROLLED TRANSPORT (the 403 is injected with page.route; the real viewer check is the next test): a refused delete brings the row back with a message, and the database is untouched", async ({ page }) => {
     const { eventId, target } = await setup(page, "refused");
     await page.route(/\/api\/programs\/[^/?]+\?/, (route) => (route.request().method() === "DELETE" ? route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ ok: false, error: "forbidden" }) }) : route.continue()));
     await deleteCue(page);
@@ -107,5 +108,36 @@ test.describe("cue delete and Undo (KF-04)", () => {
     await page.reload();
     await expect(page.locator("[data-row-id]").filter({ hasText: "KF04 cue with contact" })).toHaveCount(0);
     expect(sent).toHaveLength(1);
+  });
+
+  test("REAL VIEWER ACCOUNT: the server refuses a viewer's delete (no interception); the row comes back, the refusal is announced, and the cue and its contact are intact", async ({ page, browser }) => {
+    const { eventId, target, sessionId } = await setup(page, "viewer");
+    const vEmail = `e2e-viewer-${randomUUID().slice(0, 8)}@kramflow.test`;
+    const vPassword = `E2E-${randomUUID()}`;
+    const vId = await createAccount(process.env, { email: vEmail, password: vPassword });
+    try {
+      expect(await addCollaborator(process.env, eventId, vId, vEmail, "viewer")).toBe(1);
+      const ctx = await browser.newContext();
+      const v = await ctx.newPage();
+      await v.goto("/login");
+      await v.locator("#email").fill(vEmail);
+      await v.locator("#password").fill(vPassword);
+      await v.getByRole("button", { name: "Log In" }).click();
+      await v.waitForURL(/\/dashboard|\/e\//);
+      const answers: number[] = [];
+      v.on("response", (r) => { if (r.request().method() === "DELETE" && r.url().includes("/api/programs/")) answers.push(r.status()); });
+      await v.goto(`/e/${eventId}/operator/cue-sheet?session=${encodeURIComponent(sessionId)}`);
+      await expect(v.locator("[data-row-id]").filter({ hasText: "KF04 cue with contact" })).toHaveCount(1);
+      await deleteCue(v); // KF-18: the viewer is still OFFERED Delete; this test pins what happens when the server says no
+      await expect.poll(() => answers, { timeout: 15_000 }).toHaveLength(1);
+      expect([401, 403], `the server's real answer to a viewer's DELETE: ${answers[0]}`).toContain(answers[0]);
+      await expect(v.locator("[data-row-id]").filter({ hasText: "KF04 cue with contact" })).toHaveCount(1);
+      await expect(v.locator("[data-toast-region]")).toContainText(/permission/i);
+      expect((await programRows(process.env, eventId)).map((r) => r.id)).toContain(target.id);
+      expect(await programContacts(process.env, eventId)).toEqual([{ program_id: target.id, presenter_contact: CONTACT }]);
+      await ctx.close();
+    } finally {
+      expect(await deleteAccount(process.env, vId), "delete the viewer fixture account").toBe(1);
+    }
   });
 });

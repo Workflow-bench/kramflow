@@ -62,3 +62,10 @@ export async function deleteAccount(env, userId, fetchImpl = fetch) {
   const res = await fetchImpl(`${url}/auth/v1/admin/users/${uuid(userId)}`, { method: "DELETE", redirect: "error", headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` } });
   return res.ok ? 1 : 0;
 }
+
+/** Makes an existing fixture account a member of one fixture event with the given role ("viewer" or "editor"). Rows go away with the event or the account (cascade). */
+export async function addCollaborator(env, eventId, userId, email, role, fetchImpl = fetch) {
+  if (role !== "viewer" && role !== "editor") throw new Error("not a role");
+  const rows = await call(env, fetchImpl, "POST", "/rest/v1/event_collaborators", { event_id: uuid(eventId), user_id: uuid(userId), role, invited_email: String(email) });
+  return rows.length;
+}

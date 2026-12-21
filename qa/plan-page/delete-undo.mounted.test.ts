@@ -59,7 +59,7 @@ afterAll(async () => {
   await browser?.close();
 });
 
-type Cfg = { view?: string; live?: string | null; role?: "owner" | "viewer"; del?: number | "network" };
+type Cfg = { view?: string; live?: string | null; role?: "owner" | "viewer"; del?: number | "network" | "lost-ack" | "drop-keepalive" };
 async function open(cfg: Cfg = {}): Promise<Page> {
   const page = await browser!.newPage({ viewport: { width: 1280, height: 800 } });
   await page.clock.install(); // time still flows; fastForward jumps across the Undo window
@@ -185,6 +185,163 @@ describe("KF-04: cue delete reads the server's answer and Undo never shows a cue
     expect(await deletes(page)).toHaveLength(0);
     await expect(row(page, "Welcome")).toHaveCount(1);
     await expect(row(page, "Lamp lighting")).toHaveCount(1);
+    await page.close();
+  }, 60_000);
+});
+
+describe("KF-04: the Undo window belongs to the page, not to the toast", () => {
+  it("hovering the toast pauses the window: nothing is sent while it is held, Undo still works, and leaving resumes with what was left", async (ctx) => {
+    if (SKIP(ctx)) return;
+    const page = await open();
+    await del(page, "Lamp lighting");
+    await page.clock.fastForward(3000); // keep wide margins: real time also flows under the installed clock
+    await page.getByRole("button", { name: "Undo" }).hover();
+    await page.clock.fastForward(30_000);
+    expect(await deletes(page)).toHaveLength(0);
+    await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(1);
+    await page.mouse.move(5, 5);
+    await page.clock.fastForward(1000); // about 3 s were left (6.25 s - 3 s): still inside
+    expect(await deletes(page)).toHaveLength(0);
+    await page.clock.fastForward(2800);
+    await expect.poll(async () => (await deletes(page)).length).toBe(1);
+    await page.close();
+  }, 60_000);
+
+  it("keyboard focus on Undo pauses the window the same way, and blur resumes it", async (ctx) => {
+    if (SKIP(ctx)) return;
+    const page = await open();
+    await del(page, "Lamp lighting");
+    await page.getByRole("button", { name: "Undo" }).focus();
+    await page.clock.fastForward(30_000);
+    expect(await deletes(page)).toHaveLength(0);
+    await page.getByRole("button", { name: "Undo" }).blur();
+    await page.clock.fastForward(7000);
+    await expect.poll(async () => (await deletes(page)).length).toBe(1);
+    await page.close();
+  }, 60_000);
+
+  it("a second deletion does not shorten or extend the first: each cue has its own full window, and each Undo works until its own deadline", async (ctx) => {
+    if (SKIP(ctx)) return;
+    const page = await open();
+    await del(page, "Lamp lighting");
+    await page.clock.fastForward(2000);
+    await page.getByRole("button", { name: "Actions for Welcome" }).click();
+    await page.getByRole("menuitem", { name: "Delete cue" }).click();
+    await expect(row(page, "Welcome")).toHaveCount(0);
+    expect(await page.getByRole("button", { name: "Undo" }).count()).toBe(2);
+    await page.clock.fastForward(2500); // about 4.5 s after the first: its Undo is still on offer
+    await page.getByRole("button", { name: "Undo" }).first().click();
+    await expect(row(page, "Lamp lighting")).toHaveCount(1);
+    await page.clock.fastForward(2500); // about 5 s after the second: still inside its own window
+    expect(await deletes(page)).toHaveLength(0);
+    await page.clock.fastForward(2000); // past the second's own window
+    await expect.poll(async () => (await deletes(page)).length).toBe(1);
+    expect((await deletes(page))[0].id).toBe("c1");
+    await page.close();
+  }, 60_000);
+
+  it("another notification arriving during the window does not take Undo away or move the deadline", async (ctx) => {
+    if (SKIP(ctx)) return;
+    const page = await open();
+    await del(page, "Lamp lighting");
+    await page.clock.fastForward(1000);
+    for (const name of ["Welcome"]) {
+      await page.getByRole("button", { name: `Actions for ${name}` }).click();
+      await page.getByRole("menuitem", { name: "Delete cue" }).click();
+    }
+    await page.clock.fastForward(3500); // about 4.5 s after the first
+    await expect(page.getByRole("button", { name: "Undo" }).first()).toBeVisible();
+    expect(await deletes(page)).toHaveLength(0);
+    await page.getByRole("button", { name: "Undo" }).first().click();
+    await expect(row(page, "Lamp lighting")).toHaveCount(1);
+    await page.close();
+  }, 60_000);
+
+  it("a lost acknowledgement (the server applied the delete, the answer never arrived) is reported as unconfirmed, the list is re-read, and nothing is sent again", async (ctx) => {
+    if (SKIP(ctx)) return;
+    const page = await open({ del: "lost-ack" });
+    await del(page, "Lamp lighting");
+    await page.clock.fastForward(6600);
+    await expect(toast(page)).toContainText("Couldn't confirm");
+    await expect(row(page, "Lamp lighting")).toHaveCount(0); // the re-read shows the truth: it was deleted
+    expect(await hasCue(page, "c2")).toBe(false);
+    await page.clock.fastForward(120_000);
+    expect(await deletes(page)).toHaveLength(1); // no automatic retry
+    await page.close();
+  }, 60_000);
+
+  it("a delete with no answer is never retried automatically, however long the page stays open", async (ctx) => {
+    if (SKIP(ctx)) return;
+    const page = await open({ del: "network" });
+    await del(page, "Lamp lighting");
+    await page.clock.fastForward(6600);
+    await expect(toast(page)).toContainText("Couldn't confirm");
+    await page.clock.fastForward(300_000);
+    expect(await deletes(page)).toHaveLength(1);
+    await page.close();
+  }, 60_000);
+});
+
+describe("KF-04: reload and repeated navigation distinguish an attempted delete from a confirmed one", () => {
+  const unload = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  const reloadAndWait = async (page: Page) => {
+    await page.reload();
+    await page.locator("[data-row-id]").first().waitFor();
+  };
+
+  it("delivered: the reloaded page shows the cue gone and says nothing", async (ctx) => {
+    if (SKIP(ctx)) return;
+    const page = await open();
+    await del(page, "Lamp lighting");
+    await unload(page);
+    await expect.poll(async () => (await deletes(page)).length).toBe(1);
+    await reloadAndWait(page);
+    await expect(row(page, "Lamp lighting")).toHaveCount(0);
+    await expect(toast(page)).not.toContainText("did not go through");
+    await page.close();
+  }, 60_000);
+
+  it("not delivered: the reloaded page shows the cue still there, says the delete did not go through, and does not retry it", async (ctx) => {
+    if (SKIP(ctx)) return;
+    const page = await open({ del: "drop-keepalive" });
+    await del(page, "Lamp lighting");
+    await unload(page);
+    await expect.poll(async () => (await deletes(page)).length).toBe(1);
+    expect((await deletes(page))[0].keepalive).toBe(true);
+    await reloadAndWait(page);
+    await expect(row(page, "Lamp lighting")).toHaveCount(1);
+    await expect(toast(page)).toContainText('The delete of "Lamp lighting" did not go through');
+    await page.clock.fastForward(300_000);
+    expect(await deletes(page)).toHaveLength(0); // the request log restarts with the page: nothing was sent since the reload
+    await page.close();
+  }, 60_000);
+
+  it("repeated navigation: a second reload does not repeat the notice, and a second pagehide does not send the delete again", async (ctx) => {
+    if (SKIP(ctx)) return;
+    const page = await open({ del: "drop-keepalive" });
+    await del(page, "Lamp lighting");
+    await unload(page);
+    await unload(page); // pagehide can fire more than once (bfcache, then real unload)
+    await expect.poll(async () => (await deletes(page)).length).toBe(1);
+    await reloadAndWait(page);
+    await expect(toast(page)).toContainText("did not go through");
+    await page.clock.fastForward(8000); // let the notice leave
+    await reloadAndWait(page);
+    await page.clock.fastForward(1000);
+    await expect(toast(page)).not.toContainText("did not go through");
+    expect(await deletes(page)).toHaveLength(0); // the log restarts with each page; neither reload sent a delete
+    await page.close();
+  }, 60_000);
+
+  it("a page restored from the back/forward cache re-reads the list and settles the record", async (ctx) => {
+    if (SKIP(ctx)) return;
+    const page = await open({ del: "drop-keepalive" });
+    await del(page, "Lamp lighting");
+    await unload(page);
+    await expect.poll(async () => (await deletes(page)).length).toBe(1);
+    await page.evaluate(() => { const e = new Event("pageshow") as Event & { persisted: boolean }; Object.defineProperty(e, "persisted", { value: true }); window.dispatchEvent(e); });
+    await expect(row(page, "Lamp lighting")).toHaveCount(1);
+    await expect(toast(page)).toContainText("did not go through");
     await page.close();
   }, 60_000);
 });

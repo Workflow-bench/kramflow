@@ -59,3 +59,65 @@ export function deleteNotice(results: DeleteResult[]): DeleteNotice {
   }
   return { restoreIds: refused.map((r) => r.id), reload: unknown.length > 0, message: parts.length ? parts.join(" ") : null };
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------
+// Attempted dispatch is not confirmed deletion.
+//
+// When the page is closed, reloaded or navigated away inside the Undo window, the pending DELETE is handed to the browser (keepalive). The browser may or may not deliver it, and the
+// page that sent it cannot see the answer. So the page records WHAT IT TRIED, and the next load of the same session compares that record with what the server really holds:
+// a cue that is gone was deleted; a cue that is still there was not, and the operator is told. There is no automatic retry: a DELETE sent on someone's behalf later, without them
+// looking, is exactly what the Undo window exists to prevent, and the server offers no replay contract (no request id) that would make a repeat provably harmless.
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+export interface DeleteAttempt { id: string; name: string; sessionId: string; at: number }
+/** An unreconciled record older than this is dropped without a notice: it can no longer say anything useful about what the operator saw. */
+export const ATTEMPT_TTL_MS = 60 * 60 * 1000;
+const attemptsKey = (eventId: string) => `kramflow:cue-delete-attempts:${eventId}`;
+type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+function readAttempts(storage: StorageLike, eventId: string): DeleteAttempt[] {
+  try {
+    const parsed = JSON.parse(storage.getItem(attemptsKey(eventId)) ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter((a): a is DeleteAttempt => a && typeof a.id === "string" && typeof a.sessionId === "string" && typeof a.at === "number") : [];
+  } catch {
+    return [];
+  }
+}
+function writeAttempts(storage: StorageLike, eventId: string, list: DeleteAttempt[]) {
+  try {
+    if (list.length) storage.setItem(attemptsKey(eventId), JSON.stringify(list));
+    else storage.removeItem(attemptsKey(eventId));
+  } catch {
+    /* storage unavailable or full: the reload still happens, only the later notice is lost */
+  }
+}
+
+/** Remember cues whose DELETE was handed to the browser during unload. Merges with any record already there (repeated reloads), newest wins per id. */
+export function recordDeleteAttempts(storage: StorageLike, eventId: string, attempts: DeleteAttempt[]) {
+  const byId = new Map(readAttempts(storage, eventId).map((a) => [a.id, a]));
+  for (const a of attempts) byId.set(a.id, a);
+  writeAttempts(storage, eventId, [...byId.values()]);
+}
+
+export interface AttemptOutcome { confirmed: DeleteAttempt[]; stillThere: DeleteAttempt[] }
+
+/**
+ * Settle the record against the rows the server returned for `sessionId`. Only that session's records are settled (a record for another session stays until it is opened or expires).
+ * A record is removed once settled, so each outcome is reported at most once.
+ */
+export function settleDeleteAttempts(storage: StorageLike, eventId: string, sessionId: string, presentIds: ReadonlySet<string>, now: number = Date.now()): AttemptOutcome {
+  const all = readAttempts(storage, eventId).filter((a) => now - a.at <= ATTEMPT_TTL_MS);
+  const mine = all.filter((a) => a.sessionId === sessionId);
+  writeAttempts(storage, eventId, all.filter((a) => a.sessionId !== sessionId));
+  return { confirmed: mine.filter((a) => !presentIds.has(a.id)), stillThere: mine.filter((a) => presentIds.has(a.id)) };
+}
+
+/** What to tell the operator after a reload. Null when every attempted delete is confirmed (the earlier "Cue deleted" was true). */
+export function attemptNotice(outcome: AttemptOutcome): string | null {
+  const n = outcome.stillThere.length;
+  if (!n) return null;
+  const names = outcome.stillThere.slice(0, 2).map((a) => `"${a.name}"`).join(", ") + (n > 2 ? ` and ${n - 2} more` : "");
+  return n === 1
+    ? `The delete of ${names} did not go through before the page reloaded, so it is still in the list. Delete it again if you still want it gone.`
+    : `The deletes of ${names} did not go through before the page reloaded, so they are still in the list. Delete them again if you still want them gone.`;
+}
