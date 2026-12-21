@@ -88,7 +88,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   // the difference between "impractical" and "impossible": without it, a
   // known/leaked program id from a *different* event would still update
   // here as long as the version happened to match.
-  const cas = await casUpdateProgram(supabase, { id, eventId: auth.eventId, version: clientVersion, patch: toProgramRow(parsed.data) });
+  // C-001: only what the client SENT is written. The validator fills defaults for omitted fields (duration 0, status confirmed, A/V flags false...), and a default is not an edit.
+  const cas = await casUpdateProgram(supabase, { id, eventId: auth.eventId, version: clientVersion, patch: toProgramRow(sentOnly(parsed.data, json as Record<string, unknown>)) });
   const error = cas.kind === "error" ? cas.error : null;
   const data = cas.kind === "ok" ? [cas.row] : [];
   if (error) {
@@ -192,7 +193,15 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
   // KF-064: keep a snapshot so the cue can be restored. If the safety net cannot be written the delete still proceeds (the existing undo toast is
   // unchanged) and the answer says restore is not available for this one; it never claims a restore point that does not exist.
   const actorName = await getUserDisplayName(supabase, auth.userId);
-  const trash = existing ? await snapshotToTrash(supabase, { eventId: auth.eventId, row: existing as Record<string, unknown>, userId: auth.userId, userName: actorName }) : "disabled";
+  // KF-05: the presenter contact is erased with the cue (restricted table), so it is read now and kept in the snapshot. If it cannot be read the delete does not go ahead: a restore that silently lacks the
+  // contact is worse than asking the person to try again, and nothing has been changed yet.
+  let presenterContact: string | null = null;
+  if (existing) {
+    const read = await readAuthorizedContact(supabase, auth.eventId, id, (existing as { presenter_contact?: string | null }).presenter_contact);
+    if (!read.ok) return NextResponse.json({ ok: false, error: "Couldn't read this cue's presenter contact, so nothing was deleted. Try again in a moment." }, { status: 503 });
+    presenterContact = read.value;
+  }
+  const trash = existing ? await snapshotToTrash(supabase, { eventId: auth.eventId, row: existing as Record<string, unknown>, userId: auth.userId, userName: actorName, presenterContact }) : "disabled";
   const { error } = await supabase.rpc("delete_program", { p_id: id, p_event_id: auth.eventId });
   if (error) {
     console.error(error);

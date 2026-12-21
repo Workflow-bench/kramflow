@@ -164,3 +164,28 @@ describe("cancellation metadata stays consistent with status (KF-021)", () => {
     expect(f.row.status).toBe("draft");
   });
 });
+
+describe("C-001: a partial PATCH changes only the fields it sent", () => {
+  const full = { type: "item", duration: 7, status: "draft", audio_mics: true, audio_track: true, video_sidescreen: "slides", backdrop: true, video_ppt_needed: true, time_is_computed: true, remarks: "old remarks" };
+  it("a remarks-only save leaves type, duration, status, A/V flags and sidescreen exactly as stored", async () => {
+    seed(full);
+    const res = await call({ remarks: "new remarks", version: 5 });
+    expect(res.status).toBe(200);
+    expect(f.row).toMatchObject({ ...full, remarks: "new remarks", version: 6 });
+  });
+  it("a partial save cannot undo a cancellation: status 'cut' survives a title-only edit", async () => {
+    seed({ status: "cut" });
+    expect((await call({ name: "Renamed", version: 5 })).status).toBe(200);
+    expect(f.row).toMatchObject({ name: "Renamed", status: "cut" });
+  });
+  it("a field the client DID send is written, including a deliberate change to the old default", async () => {
+    seed(full);
+    expect((await call({ duration: 0, status: "confirmed", audioMics: false, version: 5 })).status).toBe(200);
+    expect(f.row).toMatchObject({ duration: 0, status: "confirmed", audio_mics: false, audio_track: true, video_sidescreen: "slides" });
+  });
+  it("the write carries only sent columns", async () => {
+    seed(full);
+    await call({ remarks: "x", version: 5 });
+    expect(Object.keys(f.writes[0] as Record<string, unknown>).filter((k) => k !== "version" && k !== "updated_at").sort()).toEqual(["remarks"]);
+  });
+});

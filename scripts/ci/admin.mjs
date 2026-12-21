@@ -69,3 +69,13 @@ export async function addCollaborator(env, eventId, userId, email, role, fetchIm
   const rows = await call(env, fetchImpl, "POST", "/rest/v1/event_collaborators", { event_id: uuid(eventId), user_id: uuid(userId), role, invited_email: String(email) });
   return rows.length;
 }
+
+/** The Deleted-cues entries of one fixture event (what is really stored, snapshot included), read with the service role. */
+export async function trashEntries(env, eventId, fetchImpl = fetch) {
+  return call(env, fetchImpl, "GET", `/rest/v1/program_trash?event_id=eq.${uuid(eventId)}&select=id,program_id,session_id,snapshot,restored_at&order=deleted_at.asc`);
+}
+
+/** Full cue rows of one fixture event (every column, including the presenter_contact column, which is null once the restricted table exists). */
+export async function programRowsFull(env, eventId, fetchImpl = fetch) {
+  return call(env, fetchImpl, "GET", `/rest/v1/programs?event_id=eq.${uuid(eventId)}&select=*&order=sort_order.asc`);
+}

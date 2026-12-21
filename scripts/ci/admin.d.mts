@@ -9,3 +9,5 @@ export function deleteAccount(env: Env, userId: string, fetchImpl?: typeof fetch
 export function programRows(env: Record<string, string | undefined>, eventId: string, fetchImpl?: typeof fetch): Promise<{ id: string; name: string; session_id: string; sort_order: number; version: number }[]>;
 export function programContacts(env: Record<string, string | undefined>, eventId: string, fetchImpl?: typeof fetch): Promise<{ program_id: string; presenter_contact: string }[]>;
 export function addCollaborator(env: Env, eventId: string, userId: string, email: string, role: "viewer" | "editor", fetchImpl?: typeof fetch): Promise<number>;
+export function trashEntries(env: Env, eventId: string, fetchImpl?: typeof fetch): Promise<{ id: string; program_id: string; session_id: string | null; snapshot: Record<string, unknown>; restored_at: string | null }[]>;
+export function programRowsFull(env: Env, eventId: string, fetchImpl?: typeof fetch): Promise<Record<string, unknown>[]>;

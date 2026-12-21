@@ -25,9 +25,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ eve
   const r = await restoreFromTrash(db, { eventId: auth.eventId, trashId: body.trashId, userId: auth.userId });
   switch (r.kind) {
     case "restored": {
-      await appendHistory(db, { eventId: auth.eventId, kind: "cue", objectId: r.programId, action: "restore", actorId: auth.userId, actorName: await getUserDisplayName(db, auth.userId), summary: "Restored a deleted cue at the end of its show" });
+      await appendHistory(db, { eventId: auth.eventId, kind: "cue", objectId: r.programId, action: "restore", actorId: auth.userId, actorName: await getUserDisplayName(db, auth.userId), summary: r.placement === "original_section" ? "Restored a deleted cue into its section" : "Restored a deleted cue at the end of its show" });
       await logActivityAs(db, auth.eventId, auth.userId, "programRestore", "Restored a deleted cue");
-      return NextResponse.json({ ok: true, programId: r.programId, note: "Restored at the end of its show. Move it where it belongs; nothing that happened live is replayed." });
+      return NextResponse.json({ ok: true, programId: r.programId, placement: r.placement, note: r.placement === "original_section" ? "Restored at the end of its section. Move it where it belongs; nothing that happened live is replayed." : "Restored at the end of its show, without a section (its section has later cues). Move it where it belongs; nothing that happened live is replayed." });
     }
     case "not_found": return NextResponse.json({ ok: false, error: "That deleted cue was already restored or is gone." }, { status: 404 });
     case "session_gone": return NextResponse.json({ ok: false, error: "Its show was deleted, so the cue can't be put back there." }, { status: 409 });

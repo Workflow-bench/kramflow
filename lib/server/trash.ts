@@ -5,11 +5,18 @@ import { notEnabled } from "@/lib/server/db-errors";
 // Deleted-cue recovery (KF-064, 122). Prepared migration 20261102090000_p2_editorial.sql; UNAPPLIED. The snapshot is the row as it was; restoring
 // puts it back as an EDITORIAL cue at the end of its show with the NEXT version after the one it had (monotonic, so no earlier form can match it). It never replays anything that happened live (a cue that went on
 // air stays recorded as having gone on air).
+//
+// KF-05. (1) A cue that was never edited has version 0, which is a real version: it is restorable (the next version is 1). Only a snapshot with NO usable version is refused.
+// (2) The presenter contact lives in the restricted program_contacts table and is erased with the cue, so it is written INTO the snapshot at delete time (the trash table is readable by editors only, the same
+// audience as program_contacts) and goes back through the same trigger on restore. Nothing else reads it: the trash list returns names only. (3) Placement is explicit, never silent: the cue returns to its own
+// section only when that section is where the show now ends; otherwise it is placed at the end of the show with no section, and the answer says which happened.
 type Row = Record<string, unknown>;
 export interface TrashEntry { id: string; programId: string; name: string; sessionId: string | null; deletedByName: string | null; deletedAt: string }
 
-export async function snapshotToTrash(client: SupabaseClient, a: { eventId: string; row: Row; userId: string; userName: string }): Promise<"saved" | "disabled" | "failed"> {
-  const { error } = await client.from("program_trash").insert({ id: crypto.randomUUID(), event_id: a.eventId, program_id: a.row.id, session_id: (a.row.session_id as string | null) ?? null, snapshot: a.row, deleted_by: a.userId, deleted_by_name: a.userName.slice(0, 120) });
+export async function snapshotToTrash(client: SupabaseClient, a: { eventId: string; row: Row; userId: string; userName: string; presenterContact?: string | null }): Promise<"saved" | "disabled" | "failed"> {
+  // The row's own presenter_contact is null once the restricted table exists; the authorized read is passed in and kept in the snapshot so a restore can put it back.
+  const snapshot = a.presenterContact && a.presenterContact.trim() ? { ...a.row, presenter_contact: a.presenterContact } : a.row;
+  const { error } = await client.from("program_trash").insert({ id: crypto.randomUUID(), event_id: a.eventId, program_id: a.row.id, session_id: (a.row.session_id as string | null) ?? null, snapshot, deleted_by: a.userId, deleted_by_name: a.userName.slice(0, 120) });
   if (!error) return "saved";
   return notEnabled(error) ? "disabled" : "failed";
 }
@@ -21,14 +28,15 @@ export async function listTrash(client: SupabaseClient, eventId: string): Promis
   return { enabled: true, ok: true, entries: ((data ?? []) as Row[]).map((r) => ({ id: r.id as string, programId: r.program_id as string, name: String((r.snapshot as Row | null)?.name ?? "Untitled cue"), sessionId: (r.session_id as string | null) ?? null, deletedByName: (r.deleted_by_name as string | null) ?? null, deletedAt: r.deleted_at as string })) };
 }
 
-export type RestoreResult = { kind: "restored"; programId: string } | { kind: "not_found" } | { kind: "session_gone" } | { kind: "room_deleted" } | { kind: "id_in_use" } | { kind: "disabled" } | { kind: "error"; stuck?: boolean };
+export type Placement = "original_section" | "end_of_show";
+export type RestoreResult = { kind: "restored"; programId: string; placement: Placement } | { kind: "not_found" } | { kind: "session_gone" } | { kind: "room_deleted" } | { kind: "id_in_use" } | { kind: "disabled" } | { kind: "error"; stuck?: boolean };
 export async function restoreFromTrash(client: SupabaseClient, a: { eventId: string; trashId: string; userId: string }): Promise<RestoreResult> {
   const t = await client.from("program_trash").select("*").eq("id", a.trashId).eq("event_id", a.eventId).is("restored_at", null).maybeSingle();
   if (t.error) return notEnabled(t.error) ? { kind: "disabled" } : { kind: "error" };
   if (!t.data) return { kind: "not_found" };
   const snap = { ...((t.data as Row).snapshot as Row) };
   const lastVersion = snap.version;
-  if (typeof lastVersion !== "number" || !Number.isInteger(lastVersion) || lastVersion < 1) return { kind: "error" }; // a snapshot without its version cannot be fenced, so it is not restored
+  if (typeof lastVersion !== "number" || !Number.isInteger(lastVersion) || lastVersion < 0) return { kind: "error" }; // a snapshot without its version cannot be fenced, so it is not restored. Version 0 (never edited) is a real version.
   const restoredVersion = lastVersion + 1;
   const sessionId = snap.session_id as string | undefined;
   if (sessionId) {
@@ -46,9 +54,24 @@ export async function restoreFromTrash(client: SupabaseClient, a: { eventId: str
   const exists = await client.from("programs").select("id").eq("id", snap.id as string).maybeSingle();
   if (exists.error) return { kind: "error" };
   if (exists.data) return { kind: "id_in_use" };
-  const last = await client.from("programs").select("sort_order").eq("event_id", a.eventId).eq("session_id", sessionId ?? "").order("sort_order", { ascending: false }).limit(1);
+  const last = await client.from("programs").select("sort_order, partition_id").eq("event_id", a.eventId).eq("session_id", sessionId ?? "").order("sort_order", { ascending: false }).limit(1);
   if (last.error) return { kind: "error" };
-  const next = ((last.data?.[0] as { sort_order?: number } | undefined)?.sort_order ?? 0) + 1;
+  const tail = last.data?.[0] as { sort_order?: number; partition_id?: string | null } | undefined;
+  const next = (tail?.sort_order ?? 0) + 1;
+  // Sections are runs of neighbouring rows, so a cue given the end of the show but an EARLIER section would appear under a second, duplicate header. It keeps its section only when that section is where the show
+  // ends now (or the show is empty and the section still exists); otherwise it is placed unsectioned at the end, and the caller says so.
+  const wanted = (snap.partition_id as string | null | undefined) ?? null;
+  let placement: Placement = "end_of_show";
+  if (wanted) {
+    if (tail) {
+      if ((tail.partition_id ?? null) === wanted) placement = "original_section";
+    } else {
+      const part = await client.from("partitions").select("id").eq("id", wanted).eq("event_id", a.eventId).maybeSingle();
+      if (part.error) return { kind: "error" };
+      if (part.data) placement = "original_section";
+    }
+  }
+  if (placement === "end_of_show") { snap.partition_id = null; snap.section_label = null; }
   // Claim the trash row FIRST so two people restoring at once cannot both succeed; the loser sees not_found.
   const claim = await client.from("program_trash").update({ restored_at: new Date().toISOString(), restored_by: a.userId }).eq("id", a.trashId).eq("event_id", a.eventId).is("restored_at", null).select("id");
   if (claim.error) return { kind: "error" };
@@ -61,5 +84,5 @@ export async function restoreFromTrash(client: SupabaseClient, a: { eventId: str
     const back = await client.from("program_trash").update({ restored_at: null, restored_by: null }).eq("id", a.trashId);
     return back.error ? { kind: "error", stuck: true } : { kind: "error" };
   }
-  return { kind: "restored", programId: snap.id as string };
+  return { kind: "restored", programId: snap.id as string, placement };
 }
