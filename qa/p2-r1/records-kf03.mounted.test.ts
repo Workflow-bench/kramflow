@@ -121,7 +121,31 @@ describe("KF-03: a full load of Coordinate keeps this account's work", () => {
     } finally { await ctx.close(); }
   });
 
-  it("when nobody is signed in, or a different account signs in, the first account's work is removed and never shown", async (c) => {
+  it("another tab discards this account's work while signing out: this tab drops what it holds and never writes it back (KF-17)", async (c) => {
+    if (SKIP(c)) return;
+    const ctx = await newContext();
+    try {
+      const one = await open(ctx);
+      await pending(one, ctx);
+      await expect(entries(one)).toHaveCount(2);
+      const two = await open(ctx);
+      await expect(entries(two)).toHaveCount(2, { timeout: 30_000 });
+      // What the sign-out in tab two does when the person discards: raise the account's discard generation first, then remove the account's keys.
+      await two.evaluate(() => {
+        localStorage.setItem("kramflow-discard-gen:manager-a", "1");
+        for (const k of Object.keys(localStorage)) if (k.startsWith("kramflow-draft:records:manager-a:")) localStorage.removeItem(k);
+      });
+      await expect(entries(one)).toHaveCount(0, { timeout: 30_000 });
+      await one.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await one.waitForTimeout(1500);
+      const work = (ks: string[]) => ks.filter((k) => k.startsWith("kramflow-draft:records:") && k.includes("manager-a"));
+      expect(work(await keys(one))).toEqual([]); // nothing was written back
+      expect(work(await keys(two))).toEqual([]);
+      expect((await posts(one)).filter((x) => x.body?.data?.body === Q)).toHaveLength(0); // and nothing was sent
+    } finally { await ctx.close(); }
+  });
+
+  it("when nobody is signed in, or a different account signs in, the first account's work is never shown and is kept for that account only (KF-17)", async (c) => {
     if (SKIP(c)) return;
     const ctx = await newContext();
     try {
@@ -130,12 +154,16 @@ describe("KF-03: a full load of Coordinate keeps this account's work", () => {
       await h(page, "setIdentity('viewer-b','viewer')");
       await page.locator("[data-records]").waitFor();
       await page.waitForTimeout(500);
-      expect((await keys(page)).filter((k) => k.includes("manager-a"))).toEqual([]);
+      expect((await keys(page)).filter((k) => k.includes("manager-a")).length).toBeGreaterThan(0); // not thrown away because someone else signed in
+      expect((await keys(page)).filter((k) => k.includes("viewer-b"))).toEqual([]); // and never filed under the other account
       await expect(entries(page)).toHaveCount(0);
       await expect(page.locator("body")).not.toContainText(Q);
       await h(page, "signOut()");
       await page.waitForTimeout(500);
-      expect((await keys(page)).filter((k) => k.startsWith("kramflow-draft:records:"))).toEqual([]);
+      expect((await keys(page)).filter((k) => k.includes("manager-a")).length).toBeGreaterThan(0); // a session that ended by itself is not the person's decision to discard
+      await expect(page.locator("body")).not.toContainText(Q);
+      await h(page, "setIdentity('manager-a','manager')");
+      await expect(entries(page)).toHaveCount(2, { timeout: 30_000 }); // both queued entries, and they are there for the account when it signs in again
     } finally { await ctx.close(); }
   });
 });

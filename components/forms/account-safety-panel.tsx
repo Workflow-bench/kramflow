@@ -49,7 +49,7 @@ export function AccountSafetyPanel({ d, workRisk = "none" }: { d: AccountSession
     if (localGuard.current) return; // a second click while the first is in flight does nothing
     localGuard.current = true; setLocalBusy(true); setLocalFailed(false);
     let ok = false;
-    try { ok = (await question.ask()) ? await lock({ asked: true }) : true; } catch { ok = false; } // true when the person kept editing: nothing was sent
+    try { const a = await question.ask(); ok = a.go ? await lock({ asked: true, discard: a.discard }) : true; } catch { ok = false; } // true when the person kept editing: nothing was sent
     localGuard.current = false; setLocalBusy(false);
     if (!ok) setLocalFailed(true);
   }
@@ -64,7 +64,7 @@ export function AccountSafetyPanel({ d, workRisk = "none" }: { d: AccountSession
       tone="danger"
       loading={d.phase === "sending"}
       confirmDisabled={d.again && !d.ack}
-      onConfirm={() => void (async () => { if (d.phase !== "confirm") return; if (!(await question.ask())) { d.cancelEverywhere(); return; } void d.confirmEverywhere(); })()}
+      onConfirm={() => void (async () => { if (d.phase !== "confirm") return; const a = await question.ask(); if (!a.go) { d.cancelEverywhere(); return; } void d.confirmEverywhere({ discard: a.discard }); })()}
       onCancel={d.cancelEverywhere}
     >
       <ul className="flex list-disc flex-col gap-1 pl-[min(1.25rem,6.25vw)] text-console-sm text-muted" data-everywhere-effects>

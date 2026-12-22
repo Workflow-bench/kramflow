@@ -42,7 +42,7 @@ const seen = new WeakMap<Page, { path: string }[]>();
 const calls = async (p: Page) => (seen.get(p) ?? []).slice(); // recorded in the test process, so it survives the page leaving for the start page
 const box = (p: Page, n: RegExp) => p.getByRole("checkbox", { name: n });
 const menuSignOut = async (p: Page) => { const b = p.getByRole("button", { name: /^Sign out$/ }); if (!(await b.isVisible())) await p.locator("[data-account-trigger]").click(); await b.click(); };
-const question = (p: Page) => p.getByRole("alertdialog").filter({ hasText: "Sign out without saving?" });
+const question = (p: Page) => p.getByRole("alertdialog").filter({ hasText: "Sign out and discard local work?" });
 const KEY = "kf.nav.v1.user-aaaa";
 const raw = (p: Page) => p.evaluate((k) => localStorage.getItem(k), KEY);
 const startPage = (p: Page) => p.waitForURL((u) => u.pathname === "/" , { timeout: 20_000 }).then(() => true).catch(() => false);
@@ -89,7 +89,7 @@ describe("N01 combined leave and sign-out guard with Navigation dirty (real prov
     await box(p, /Readiness/).check();
     await p.evaluate(() => window.addEventListener("beforeunload", (e) => { e.preventDefault(); e.returnValue = ""; })); // a page-level leave warning of its own
     await p.click("body");
-    await menuSignOut(p); await question(p).getByRole("button", { name: "Sign out anyway" }).click({ noWaitAfter: true }).catch(() => {}); // the dialog is gone with the page once the navigation starts, so the click can report a missing element AFTER it worked; every outcome is asserted below
+    await menuSignOut(p); await question(p).getByRole("button", { name: "Discard local work and sign out" }).click({ noWaitAfter: true }).catch(() => {}); // the dialog is gone with the page once the navigation starts, so the click can report a missing element AFTER it worked; every outcome is asserted below
     await expect.poll(async () => (await calls(p)).length).toBe(1);
     expect((await calls(p))[0].path).toBe("/api/auth/logout");
     expect(await startPage(p)).toBe(true); expect(dialogs).toEqual([]);
@@ -107,7 +107,7 @@ describe("N01 combined leave and sign-out guard with Navigation dirty (real prov
       await goTo(p, "Navigation"); await expect(box(p, /Readiness/)).toBeChecked();
       await goTo(p, "Signed-in devices");
       if (action === "local") await p.locator("[data-signout-here]").click(); else { await p.locator("[data-signout-everywhere]").click(); await p.getByRole("alertdialog").getByRole("button", { name: "Sign out everywhere" }).click(); }
-      await question(p).getByRole("button", { name: "Sign out anyway" }).click({ noWaitAfter: true }).catch(() => {}); // see above: outcomes are asserted explicitly
+      await question(p).getByRole("button", { name: "Discard local work and sign out" }).click({ noWaitAfter: true }).catch(() => {}); // see above: outcomes are asserted explicitly
       await expect.poll(async () => (await calls(p)).length).toBe(1);
       expect((await calls(p))[0].path).toBe(action === "local" ? "/api/auth/logout" : "/api/auth/logout-all");
       await close(p);

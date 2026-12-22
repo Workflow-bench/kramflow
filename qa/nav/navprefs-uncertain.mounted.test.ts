@@ -43,7 +43,7 @@ const seen = new WeakMap<Page, { path: string }[]>();
 const calls = async (p: Page) => (seen.get(p) ?? []).slice(); // recorded in the test process, so it survives the page leaving for the start page
 const box = (p: Page, n: RegExp) => p.getByRole("checkbox", { name: n });
 const menuSignOut = async (p: Page) => { const b = p.getByRole("button", { name: /^Sign out$/ }); if (!(await b.isVisible())) await p.locator("[data-account-trigger]").click(); await b.click(); };
-const question = (p: Page) => p.getByRole("alertdialog").filter({ hasText: "Sign out without saving?" });
+const question = (p: Page) => p.getByRole("alertdialog").filter({ hasText: "Sign out and discard local work?" });
 const KEY = "kf.nav.v1.user-aaaa";
 const startPage = (p: Page) => p.waitForURL((u) => u.pathname === "/" , { timeout: 20_000 }).then(() => true).catch(() => false);
 
@@ -232,7 +232,7 @@ describe("R1 an unconfirmed Save stays unconfirmed", () => {
     const p = await ready(); const dialogs: string[] = []; p.on("dialog", (d) => { dialogs.push(d.type()); void d.dismiss(); });
     await writtenButUnverified(p); await fault(p, {});
     await menuSignOut(p); await expect(question(p)).toContainText("no confirmed outcome"); expect(await calls(p)).toEqual([]);
-    await question(p).getByRole("button", { name: "Sign out anyway" }).click({ noWaitAfter: true }).catch(() => {}); // the dialog leaves with the page; outcomes are asserted below
+    await question(p).getByRole("button", { name: "Discard local work and sign out" }).click({ noWaitAfter: true }).catch(() => {}); // the dialog leaves with the page; outcomes are asserted below
     await expect.poll(async () => (await calls(p)).length).toBe(1); expect((await calls(p))[0].path).toBe("/api/auth/logout");
     expect(await startPage(p)).toBe(true); expect(dialogs).toEqual([]);
     expect(await p.evaluate((k) => localStorage.getItem(k), KEY)).toBe(WITH_READINESS);

@@ -432,13 +432,13 @@ describe("D03/D04 explicit sign-out scopes and an honest workflow", () => {
     expect(await sent(p)).toEqual([]);
     await close(p);
   });
-  it("R1 M4: with unsaved Settings work the question comes BEFORE any sign-out call, from the real work-risk registry: Keep editing / Escape / backdrop call nothing and keep the exact text; Sign out anyway calls once", async (ctx) => {
+  it("R1 M4: with unsaved Settings work the question comes BEFORE any sign-out call, from the real work-risk registry: Keep editing / Escape / backdrop call nothing and keep the exact text; Discard local work and sign out calls once", async (ctx) => {
     SKIP(ctx);
     const p = await open({ lock: "hold" }, undefined, { section: "Event Details", settle: false });
     const name = p.getByRole("textbox", { name: /Event name/i }).first();
     await expect(name).toBeEnabled(); await name.fill("Unsaved owner draft");
     await goTo(p, "Signed-in devices"); await p.locator("[data-account]:not([data-load='loading'])").first().waitFor();
-    const q = () => p.getByRole("alertdialog").filter({ hasText: "Sign out without saving?" });
+    const q = () => p.getByRole("alertdialog").filter({ hasText: "Sign out and discard local work?" });
     await p.locator("[data-signout-here]").click();
     await expect(q()).toContainText("unsaved changes"); await expect(q()).toContainText("not saved or kept anywhere");
     expect(await X(p, "locks")).toBe(0);
@@ -452,11 +452,11 @@ describe("D03/D04 explicit sign-out scopes and an honest workflow", () => {
     await expect(q()).toBeVisible(); expect(await sent(p)).toEqual([]);
     await q().getByRole("button", { name: "Keep editing" }).click(); await expect(dialog(p)).toHaveCount(0); expect(await sent(p)).toEqual([]);
     await p.locator("[data-signout-here]").click(); // proceed on the local path
-    await q().getByRole("button", { name: "Sign out anyway" }).click();
+    await q().getByRole("button", { name: "Discard local work and sign out" }).click();
     await expect.poll(() => X(p, "locks")).toBe(1);
     await X(p, "lockRelease", false); await expect(p.locator("[data-signout-here-failed]")).toBeVisible();
     await everywhereBtn(p).click(); await confirmBtn(p).click(); await expect(q()).toBeVisible();
-    await q().getByRole("button", { name: "Sign out anyway" }).click();
+    await q().getByRole("button", { name: "Discard local work and sign out" }).click();
     await expect.poll(async () => (await sent(p)).length).toBe(1);
     await close(p);
   });

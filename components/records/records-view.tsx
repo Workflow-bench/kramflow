@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { MutationScope, MutationNotices, useAttempt, useCreateMutations, useMutations } from "@/components/cue-sheet/mutation-context";
-import { clearDrafts, draftEpoch, purgeDraftsFor, readDraft, writeDraft } from "@/lib/private-drafts";
+import { clearDrafts, discardGeneration, draftEpoch, purgeDraftsFor, readDraft, writeDraft } from "@/lib/private-drafts";
 import { deliverable, docToStorage, emptyDoc, enqueue, isQueueKind, markSending, mergeDocs, onNoAnswer, onRefused, parseDoc, prune, recoverInterrupted, remove as removeEntry, stateWords, type QueueDoc, type QueueEntry } from "@/lib/queue/note-queue";
 import { heldLockNames, locksAvailable, sendLockName, withSendLock } from "@/lib/queue/send-lock";
 import { adoptDoc, mutateDoc, queueLockName, type DocIO } from "@/lib/queue/shared-store";
@@ -140,10 +140,10 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
   const canCreate = trusted && load.s === "ready" && load.viewer.writable.includes(kind); // C05: reading a kind is not the same as being allowed to write it
   // R1 F1: everything that touches durable storage or the queue is bound to the identity, event and draft epoch this view was mounted for, and is re-checked AFTER every await. A late answer
   // for a send made by a previous account (or after access was refused, or after this view went away) writes nothing, files nothing under whoever is signed in now, and drains nothing.
-  const guard = useRef({ alive: true, epoch: draftEpoch(), trusted: false });
+  const guard = useRef({ alive: true, epoch: draftEpoch(), trusted: false, gen: discardGeneration(identity) }); // gen: this account's work was discarded on purpose (KF-17) when it changes; this view then never writes again
   useEffect(() => { guard.current.trusted = access; }, [access]); // ownership of the queue and drafts follows the person's access to the event, not the transient load of one kind
   useEffect(() => { const g = guard.current; g.alive = true; return () => { g.alive = false; }; }, []);
-  const owns = () => guard.current.alive && guard.current.trusted && getSessionUserId() === identity && draftEpoch() === guard.current.epoch;
+  const owns = () => guard.current.alive && guard.current.trusted && getSessionUserId() === identity && draftEpoch() === guard.current.epoch && discardGeneration(identity) === guard.current.gen;
   const putDraft = (k: string, data: Record<string, unknown>) => owns() && writeDraft(eventId, k, data, true, identity);
   const readDoc = (): QueueDoc => parseDoc(readDraft(eventId, "queue", true));
   const writeDoc = (d: QueueDoc): boolean => putDraft("queue", docToStorage(d));
@@ -280,7 +280,12 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
       const r = await adoptDoc(qlock, io, () => docRef.current);
       if (r.changed && owns()) showDoc(r.doc);
     };
-    const onStorage = (ev: StorageEvent) => { if (ev.key === key) void adopt(ev.newValue === null); };
+    const genKey = `kramflow-discard-gen:${identity}`;
+    // Another tab discarded this account's local work while signing out: drop what this tab holds and write nothing back (`owns()` is false from now on).
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === genKey) { resetDoc(); setFormState({ dk: "", data: NO_FORM }); setRestored(false); return; }
+      if (ev.key === key) void adopt(ev.newValue === null);
+    };
     const onShow = () => { if (document.visibilityState === "visible") void adopt(false); };
     window.addEventListener("storage", onStorage);
     document.addEventListener("visibilitychange", onShow);
