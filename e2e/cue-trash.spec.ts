@@ -126,6 +126,7 @@ test.describe("deleted cues keep their presenter contact (KF-05)", () => {
     const rows = await programRowsFull(process.env, eventId);
     const withContact = rows.find((r) => r.name === "KF05 group with contact")!;
     const without = rows.find((r) => r.name === "KF05 group without contact")!;
+    expect([withContact.version, without.version], "never-edited cues are at version 0, the value the group route used to refuse").toEqual([0, 0]);
     const versions = { [withContact.id as string]: withContact.version, [without.id as string]: without.version };
     const cueIds = Object.keys(versions);
     const preview = await send(page, "POST", `/api/events/${eventId}/cues/group`, { action: "delete", cueIds });
@@ -144,7 +145,27 @@ test.describe("deleted cues keep their presenter contact (KF-05)", () => {
     expect(await programContacts(process.env, eventId)).toEqual([{ program_id: withContact.id, presenter_contact: CONTACT }]);
   });
 
-  test("ROLE MATRIX through the app: only an accepted editor or the owner reaches Deleted cues; no role ever gets the contact from a trash or cue-list answer", async ({ page, browser }) => {
+  test("GROUP MOVE of never-edited cues (version 0) succeeds on the real database and keeps their presenter contacts", async ({ page }) => {
+    const { eventId, make } = await setup(page, "gmove");
+    await make("KF05 move with contact", CONTACT);
+    await make("KF05 move without contact", null);
+    const target = `kf05-gmove-target-${Date.now()}`;
+    expect((await send(page, "POST", "/api/sessions", { eventId, id: target, day_label: "Day 2", session_label: "Second" })).status).toBe(200);
+    const rows = await programRowsFull(process.env, eventId);
+    expect(rows.map((r) => r.version), "never-edited cues are at version 0").toEqual([0, 0]);
+    const versions = Object.fromEntries(rows.map((r) => [r.id as string, r.version]));
+    const cueIds = Object.keys(versions);
+    const preview = await send(page, "POST", `/api/events/${eventId}/cues/group`, { action: "move", cueIds, targetSessionId: target });
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    const done = await send(page, "POST", `/api/events/${eventId}/cues/group`, { action: "move", cueIds, targetSessionId: target, versions, confirm: true });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    const after = await programRowsFull(process.env, eventId);
+    expect(after).toHaveLength(2);
+    expect(after.every((r) => r.session_id === target), "both cues are in the target show").toBe(true);
+    expect(await programContacts(process.env, eventId)).toEqual([{ program_id: rows.find((r) => r.name === "KF05 move with contact")!.id, presenter_contact: CONTACT }]);
+  });
+
+  test("ROLE MATRIX through the app: only an accepted editor or the owner reaches Deleted cues; no trash answer carries the contact, and a restored cue's contact reaches exactly the audiences that already receive contacts", async ({ page, browser }) => {
     const { eventId, sessionId, make } = await setup(page, "matrix");
     await make("KF05 matrix", CONTACT);
     const row = (await programRowsFull(process.env, eventId))[0];
@@ -152,12 +173,13 @@ test.describe("deleted cues keep their presenter contact (KF-05)", () => {
     const entryId = (await trashEntries(process.env, eventId))[0].id as string;
     const actors = [
       // The access guard (lib/server/require-event-access.ts) answers an accepted viewer 403 (known member, not allowed) and EVERYONE with no accepted membership 404 (a pending invitation grants nothing, and event ids cannot be probed).
-      { key: "editor", role: "editor" as const, status: "accepted" as const, member: true, mayRead: true, refused: 0 },
-      { key: "viewer", role: "viewer" as const, status: "accepted" as const, member: true, mayRead: false, refused: 403 },
-      { key: "pending editor", role: "editor" as const, status: "pending" as const, member: true, mayRead: false, refused: 404 },
-      { key: "outsider", role: "viewer" as const, status: "accepted" as const, member: false, mayRead: false, refused: 404 },
+      // listStatus/sees: the cue list (GET /api/programs) is open to any accepted member; lib/server/data-scope.ts contactDelivery gives the contact to editors and owners only ("A viewer's cue list never carries the presenter contact").
+      { key: "editor", role: "editor" as const, status: "accepted" as const, member: true, mayRead: true, refused: 0, listStatus: 200, sees: true },
+      { key: "viewer", role: "viewer" as const, status: "accepted" as const, member: true, mayRead: false, refused: 403, listStatus: 200, sees: false },
+      { key: "pending editor", role: "editor" as const, status: "pending" as const, member: true, mayRead: false, refused: 404, listStatus: 404, sees: false },
+      { key: "outsider", role: "viewer" as const, status: "accepted" as const, member: false, mayRead: false, refused: 404, listStatus: 404, sees: false },
     ];
-    const sessions: { key: string; page: Page; mayRead: boolean; refused: number }[] = [];
+    const sessions: { key: string; page: Page; mayRead: boolean; refused: number; listStatus: number; sees: boolean }[] = [];
     for (const a of actors) {
       const email = `e2e-${a.key.replace(" ", "-")}-${randomUUID().slice(0, 8)}@kramflow.test`;
       const pw = `E2E-${randomUUID()}`;
@@ -166,7 +188,7 @@ test.describe("deleted cues keep their presenter contact (KF-05)", () => {
       const ctx = await browser.newContext();
       const p = await ctx.newPage();
       await signIn(p, email, pw);
-      sessions.push({ key: a.key, page: p, mayRead: a.mayRead, refused: a.refused });
+      sessions.push({ key: a.key, page: p, mayRead: a.mayRead, refused: a.refused, listStatus: a.listStatus, sees: a.sees });
     }
     for (const a of sessions) {
       const trash = await send(a.page, "GET", `/api/events/${eventId}/trash`);
@@ -179,13 +201,17 @@ test.describe("deleted cues keep their presenter contact (KF-05)", () => {
         expect((await trashEntries(process.env, eventId))[0].restored_at, `${a.key}'s attempt restored nothing`).toBeNull();
       }
     }
-    // The owner restores; afterwards no role's cue list carries the contact, and only the owner/editor-level reads of the restricted table exist (checked on the real policies in supabase/tests/trash_presenter_contact.sql).
+    // The owner restores. Afterwards the restored cue's contact reaches exactly the audiences that already receive contacts (editor, owner) and nobody else; the restricted table's own policies are checked on real sessions in the RLS test below.
     const { restore } = await restoreFirst(page, eventId);
     expect((await restore(entryId)).status).toBe(200);
     for (const a of sessions) {
       const list = await send(a.page, "GET", `/api/programs?eventId=${eventId}&sessionId=${encodeURIComponent(sessionId)}`);
-      expect(JSON.stringify(list.body), `${a.key}'s cue list carries no presenter contact`).not.toContain(CONTACT);
+      expect(list.status, `${a.key} cue list status`).toBe(a.listStatus);
+      if (a.sees) expect(JSON.stringify(list.body), `${a.key}'s cue list carries the restored contact (editors and owners receive contacts)`).toContain(CONTACT);
+      else expect(JSON.stringify(list.body), `${a.key}'s cue list carries no presenter contact`).not.toContain(CONTACT);
     }
+    const ownerList = await send(page, "GET", `/api/programs?eventId=${eventId}&sessionId=${encodeURIComponent(sessionId)}`);
+    expect(JSON.stringify(ownerList.body), "the owner's cue list carries the restored contact").toContain(CONTACT);
     expect(await eventHistoryText(process.env, eventId), "history and the activity log never carry the contact").not.toContain(CONTACT);
     for (const a of sessions) await a.page.context().close();
   });
