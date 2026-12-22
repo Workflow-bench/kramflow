@@ -88,3 +88,34 @@ export async function eventHistoryText(env, eventId, fetchImpl = fetch) {
   const activity = await call(env, fetchImpl, "GET", `/rest/v1/activity_log?event_id=eq.${id}&select=*`);
   return JSON.stringify({ history, activity });
 }
+
+/** A REAL authenticated session: signs a fixture account in with its password against the local stack's auth service and returns its access token (a user JWT). The token is only ever passed to readAs/writeAs below. */
+export async function signInForToken(env, email, password, fetchImpl = fetch) {
+  const { url } = assertLocalTarget(env);
+  const res = await fetchImpl(`${url}/auth/v1/token?grant_type=password`, { method: "POST", redirect: "error", headers: { apikey: env.NEXT_PUBLIC_SUPABASE_ANON_KEY, "Content-Type": "application/json" }, body: JSON.stringify({ email, password }) });
+  const json = await res.json().catch(() => null);
+  if (!res.ok || !json?.access_token) throw new Error(`sign-in -> ${res.status}`); // never echo the response
+  return json.access_token;
+}
+
+/**
+ * Talks to the database the way a browser with the public anon key does: PostgREST, the anon key as apikey and, when a token is given, that user's JWT as the bearer. Row-level security is therefore decided by the
+ * real policies for that real user (token = null is the anonymous role). Returns the status and the rows (an RLS-hidden row is simply not returned; a forbidden table or write is a 401/403).
+ */
+export async function restAs(env, token, method, path, body, fetchImpl = fetch) {
+  const { url } = assertLocalTarget(env);
+  const res = await fetchImpl(`${url}/rest/v1/${path}`, {
+    method,
+    redirect: "error",
+    headers: { apikey: env.NEXT_PUBLIC_SUPABASE_ANON_KEY, Authorization: `Bearer ${token ?? env.NEXT_PUBLIC_SUPABASE_ANON_KEY}`, "Content-Type": "application/json", Prefer: "return=representation" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const json = await res.json().catch(() => null);
+  return { status: res.status, rows: Array.isArray(json) ? json : [], text: JSON.stringify(json) };
+}
+
+/** Inserts a cue row into one fixture event with the service role (the way a second writer or an earlier release could), so a test can set up an occupied cue id. Only an id, event, session and name are accepted. */
+export async function insertProgramRow(env, { id, eventId, sessionId, name, presenterContact }, fetchImpl = fetch) {
+  const rows = await call(env, fetchImpl, "POST", "/rest/v1/programs", { id: uuid(id), event_id: uuid(eventId), session_id: String(sessionId), name: String(name), sort_order: 999, ...(presenterContact ? { presenter_contact: String(presenterContact) } : {}) });
+  return rows.length;
+}

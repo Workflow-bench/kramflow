@@ -12,3 +12,6 @@ export function addCollaborator(env: Env, eventId: string, userId: string, email
 export function trashEntries(env: Env, eventId: string, fetchImpl?: typeof fetch): Promise<{ id: string; program_id: string; session_id: string | null; snapshot: Record<string, unknown>; restored_at: string | null }[]>;
 export function programRowsFull(env: Env, eventId: string, fetchImpl?: typeof fetch): Promise<Record<string, unknown>[]>;
 export function eventHistoryText(env: Env, eventId: string, fetchImpl?: typeof fetch): Promise<string>;
+export function signInForToken(env: Env, email: string, password: string, fetchImpl?: typeof fetch): Promise<string>;
+export function restAs(env: Env, token: string | null, method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown, fetchImpl?: typeof fetch): Promise<{ status: number; rows: Record<string, unknown>[]; text: string }>;
+export function insertProgramRow(env: Env, row: { id: string; eventId: string; sessionId: string; name: string; presenterContact?: string }, fetchImpl?: typeof fetch): Promise<number>;

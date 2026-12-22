@@ -4,7 +4,7 @@
 begin;
 
 create temp table t as select gen_random_uuid() owner_a, gen_random_uuid() editor_b, gen_random_uuid() viewer_c, gen_random_uuid() pending_d, gen_random_uuid() outsider, gen_random_uuid() other_owner,
-  gen_random_uuid() ev, gen_random_uuid() ev_other, gen_random_uuid() p1, gen_random_uuid() p2, gen_random_uuid() po, gen_random_uuid() boom, gen_random_uuid() boom2, gen_random_uuid() g1, gen_random_uuid() g2,
+  gen_random_uuid() ev, gen_random_uuid() ev_other, gen_random_uuid() p1, gen_random_uuid() p2, gen_random_uuid() po, gen_random_uuid() boom, gen_random_uuid() boom2, gen_random_uuid() g1, gen_random_uuid() g2, gen_random_uuid() rb, gen_random_uuid() rc, gen_random_uuid() rp, gen_random_uuid() tailc, gen_random_uuid() part,
   'kf05-asha@example.test'::text c1, 'kf05-other@example.test'::text c_other, 'kf05-boom@example.test'::text c_boom, 'kf05-g1@example.test'::text cg1, 'kf05-g2@example.test'::text cg2;
 grant select on t to public;
 create temp table res (label text, n bigint);
@@ -39,6 +39,8 @@ do $$ begin
   if has_table_privilege('anon', 'program_trash', 'select') or has_table_privilege('anon', 'program_contacts', 'select') then raise exception 'anon can read a restricted table'; end if;
   if has_function_privilege('anon', 'delete_program_to_trash(uuid,uuid,uuid,text)', 'execute') or has_function_privilege('authenticated', 'delete_program_to_trash(uuid,uuid,uuid,text)', 'execute') then raise exception 'delete_program_to_trash is callable by a signed-in role'; end if;
   if not has_function_privilege('service_role', 'delete_program_to_trash(uuid,uuid,uuid,text)', 'execute') then raise exception 'service_role cannot run delete_program_to_trash'; end if;
+  if has_function_privilege('anon', 'restore_program_from_trash(uuid,uuid,uuid)', 'execute') or has_function_privilege('authenticated', 'restore_program_from_trash(uuid,uuid,uuid)', 'execute') then raise exception 'restore_program_from_trash is callable by a signed-in role'; end if;
+  if not has_function_privilege('service_role', 'restore_program_from_trash(uuid,uuid,uuid)', 'execute') then raise exception 'service_role cannot run restore_program_from_trash'; end if;
   if has_function_privilege('anon', 'ops_delete_cues(uuid,uuid,text,jsonb)', 'execute') or has_function_privilege('authenticated', 'ops_delete_cues(uuid,uuid,text,jsonb)', 'execute') then raise exception 'ops_delete_cues is callable by a signed-in role'; end if;
 end $$;
 
@@ -112,22 +114,110 @@ end $$;
 drop trigger kf05_boom_delete on programs;
 drop trigger kf05_boom_snapshot on program_trash;
 
--- 5. Restore puts the cue AND its restricted contact back together; an occupied id is a conflict that keeps the snapshot.
-do $$ declare x t%rowtype; snap jsonb; v int; ok boolean;
-begin select * into x from t;
-  select snapshot into snap from program_trash where program_id = x.p1;
-  v := (snap->>'version')::int + 1;
-  insert into programs select * from jsonb_populate_record(null::programs, snap || jsonb_build_object('version', v, 'sort_order', 9));
+-- 5. RESTORE through restore_program_from_trash: ONE transaction. The cue, its restricted contact and the snapshot's claim stand or fall together.
+-- (a) the normal restore: cue back at the next version, contact back in the restricted table (never on the readable row), snapshot claimed by the restorer and still holding the contact.
+do $$ declare x t%rowtype; r jsonb; tid uuid; v int; begin select * into x from t;
+  select id into tid from program_trash where program_id = x.p1 and restored_at is null;
+  v := (select (snapshot->>'version')::int + 1 from program_trash where id = tid);
+  r := restore_program_from_trash(tid, x.ev, x.editor_b);
+  if r->>'status' <> 'restored' or r->>'program_id' <> x.p1::text then raise exception 'restore failed: %', r; end if;
+  if r::text like '%@example.test%' then raise exception 'the restore answer carries the contact'; end if;
   if (select presenter_contact from program_contacts where program_id = x.p1) is distinct from x.c1 then raise exception 'restore did not bring the contact back'; end if;
   if (select presenter_contact from programs where id = x.p1) is not null then raise exception 'the restored row exposes the contact'; end if;
   if (select version from programs where id = x.p1) <> v then raise exception 'wrong restored version'; end if;
-  -- occupied id: the second restore of the same snapshot hits the key and changes nothing
-  ok := false;
-  begin insert into programs select * from jsonb_populate_record(null::programs, snap || jsonb_build_object('version', v + 1, 'sort_order', 10)); exception when unique_violation then ok := true; end;
-  if not ok then raise exception 'an occupied id was not refused'; end if;
-  if (select version from programs where id = x.p1) <> v then raise exception 'the occupied-id conflict changed the live cue'; end if;
-  if (select snapshot->>'presenter_contact' from program_trash where program_id = x.p1) is distinct from x.c1 then raise exception 'the snapshot lost its contact in a conflict'; end if;
+  if (select restored_by from program_trash where id = tid) is distinct from x.editor_b or (select restored_at from program_trash where id = tid) is null then raise exception 'the snapshot was not claimed by the restorer'; end if;
+  if (select snapshot->>'presenter_contact' from program_trash where id = tid) is distinct from x.c1 then raise exception 'the snapshot lost its contact on restore'; end if;
+  -- (b) repeating the request (a lost acknowledgement): nothing to restore, nothing changes
+  if (restore_program_from_trash(tid, x.ev, x.editor_b))->>'status' <> 'not_found' then raise exception 'a repeated restore must say not_found'; end if;
+  if (select version from programs where id = x.p1) <> v or (select count(*) from programs where id = x.p1) <> 1 then raise exception 'a repeated restore changed the cue'; end if;
+  -- (c) another event's entry cannot be restored through this event
+  if (restore_program_from_trash((select id from program_trash where event_id = x.ev_other limit 1), x.ev, x.owner_a))->>'status' <> 'not_found' then raise exception 'cross-event restore must say not_found'; end if;
+  if exists (select 1 from programs where event_id = x.ev_other and id = x.po) then raise exception 'the other event was restored into'; end if;
 end $$;
+
+-- (d) OCCUPIED ID: a live cue holds the id. Conflict, nothing claimed, the live cue untouched, the snapshot (with its contact) kept.
+do $$ declare x t%rowtype; r jsonb; tid uuid; before_v int; begin select * into x from t;
+  tid := gen_random_uuid();
+  insert into program_trash (id, event_id, program_id, session_id, snapshot, deleted_by, deleted_by_name)
+    select tid, x.ev, p.id, p.session_id, to_jsonb(p) || jsonb_build_object('presenter_contact', 'kf05-occupied@example.test'), x.owner_a, 'Owner A' from programs p where p.id = x.p2;
+  before_v := (select version from programs where id = x.p2);
+  r := restore_program_from_trash(tid, x.ev, x.owner_a);
+  if r->>'status' <> 'id_in_use' then raise exception 'an occupied id must be id_in_use, got %', r; end if;
+  if (select restored_at from program_trash where id = tid) is not null then raise exception 'a conflict claimed the snapshot'; end if;
+  if (select version from programs where id = x.p2) <> before_v or (select count(*) from programs where id = x.p2) <> 1 then raise exception 'the occupied-id conflict changed the live cue'; end if;
+  if exists (select 1 from program_contacts where program_id = x.p2 and presenter_contact = 'kf05-occupied@example.test') then raise exception 'the conflict wrote the snapshot contact onto the live cue'; end if;
+  if (select snapshot->>'presenter_contact' from program_trash where id = tid) is distinct from 'kf05-occupied@example.test' then raise exception 'the snapshot lost its contact in a conflict'; end if;
+end $$;
+
+-- (e) FAILURE WHILE THE CONTACT IS RESTORED. A trigger makes the write into program_contacts fail. The restore must roll back as one: no cue, no contact, the snapshot unclaimed and still holding the contact; and once the fault is gone the same entry restores.
+insert into programs (id, sort_order, session_id, name, event_id, presenter_contact) select rb, 40, 'kf05-s-' || ev, 'Boom contact', ev, 'kf05-restore-boom@example.test' from t;
+create function pg_temp_boom_contact() returns trigger language plpgsql as $$ begin if new.presenter_contact = 'kf05-restore-boom@example.test' then raise exception 'injected: restoring the contact fails'; end if; return new; end $$;
+do $$ declare x t%rowtype; tid uuid; failed boolean := false; begin select * into x from t;
+  perform delete_program_to_trash(x.rb, x.ev, x.owner_a, 'Owner A');
+  select id into tid from program_trash where program_id = x.rb and restored_at is null;
+  create trigger kf05_boom_contact before insert on program_contacts for each row execute function pg_temp_boom_contact();
+  begin perform restore_program_from_trash(tid, x.ev, x.owner_a); exception when others then failed := true; end;
+  if not failed then raise exception 'the injected contact failure did not surface'; end if;
+  if exists (select 1 from programs where id = x.rb) then raise exception 'a cue was left behind after the contact failed'; end if;
+  if exists (select 1 from program_contacts where program_id = x.rb) then raise exception 'a contact was left behind'; end if;
+  if (select restored_at from program_trash where id = tid) is not null then raise exception 'the snapshot was claimed although the restore failed'; end if;
+  if (select snapshot->>'presenter_contact' from program_trash where id = tid) is distinct from 'kf05-restore-boom@example.test' then raise exception 'the snapshot lost its contact'; end if;
+  drop trigger kf05_boom_contact on program_contacts;
+  if (restore_program_from_trash(tid, x.ev, x.owner_a))->>'status' <> 'restored' then raise exception 'the entry could not be restored once the fault was gone'; end if;
+  if (select presenter_contact from program_contacts where program_id = x.rb) is distinct from 'kf05-restore-boom@example.test' then raise exception 'the retried restore did not bring the contact back'; end if;
+end $$;
+
+-- (f) FAILURE WHILE THE SNAPSHOT IS MARKED RESTORED (the last step, after the cue and contact were written). Everything written before it must be undone.
+insert into programs (id, sort_order, session_id, name, event_id, presenter_contact) select rc, 41, 'kf05-s-' || ev, 'Boom claim', ev, cg1 from t;
+create function pg_temp_boom_claim() returns trigger language plpgsql as $$ begin if new.restored_at is not null and old.snapshot->>'name' = 'Boom claim' then raise exception 'injected: marking the snapshot restored fails'; end if; return new; end $$;
+do $$ declare x t%rowtype; tid uuid; failed boolean := false; begin select * into x from t;
+  perform delete_program_to_trash(x.rc, x.ev, x.owner_a, 'Owner A');
+  select id into tid from program_trash where program_id = x.rc and restored_at is null;
+  create trigger kf05_boom_claim before update on program_trash for each row execute function pg_temp_boom_claim();
+  begin perform restore_program_from_trash(tid, x.ev, x.owner_a); exception when others then failed := true; end;
+  if not failed then raise exception 'the injected claim failure did not surface'; end if;
+  if exists (select 1 from programs where id = x.rc) then raise exception 'a cue stayed although the snapshot could not be marked restored'; end if;
+  if exists (select 1 from program_contacts where program_id = x.rc) then raise exception 'a contact stayed although the restore failed'; end if;
+  if (select restored_at from program_trash where id = tid) is not null then raise exception 'the snapshot is claimed'; end if;
+  drop trigger kf05_boom_claim on program_trash;
+  if (restore_program_from_trash(tid, x.ev, x.owner_a))->>'status' <> 'restored' then raise exception 'not recoverable after the claim failure'; end if;
+  if (select presenter_contact from program_contacts where program_id = x.rc) is distinct from x.cg1 then raise exception 'contact missing after the retried restore'; end if;
+end $$;
+
+-- (g) Snapshots that cannot be restored are refused without any change: a deleted show, a snapshot without a usable version.
+do $$ declare x t%rowtype; r jsonb; tg uuid := gen_random_uuid(); tv uuid := gen_random_uuid(); sid text; begin select * into x from t;
+  sid := 'kf05-s-' || x.ev;
+  insert into program_trash (id, event_id, program_id, session_id, snapshot) values (tg, x.ev, gen_random_uuid(), 'kf05-no-such-session', jsonb_build_object('id', gen_random_uuid()::text, 'event_id', x.ev, 'session_id', 'kf05-no-such-session', 'name', 'Gone show', 'version', 2, 'sort_order', 1));
+  r := restore_program_from_trash(tg, x.ev, x.owner_a);
+  if r->>'status' <> 'session_gone' then raise exception 'a deleted show must be session_gone, got %', r; end if;
+  insert into program_trash (id, event_id, program_id, session_id, snapshot) values (tv, x.ev, gen_random_uuid(), sid, jsonb_build_object('id', gen_random_uuid()::text, 'event_id', x.ev, 'session_id', sid, 'name', 'No version', 'sort_order', 1));
+  r := restore_program_from_trash(tv, x.ev, x.owner_a);
+  if r->>'status' <> 'invalid_snapshot' then raise exception 'a snapshot without a version must be invalid_snapshot, got %', r; end if;
+  if exists (select 1 from program_trash where id in (tg, tv) and restored_at is not null) or exists (select 1 from programs where name in ('Gone show', 'No version')) then raise exception 'a refused restore changed something'; end if;
+end $$;
+
+-- (h) PLACEMENT is explicit. A cue whose section is not where the show now ends goes unsectioned to the end (never a second header under an earlier section); a cue whose section IS the tail section keeps it. Version 0 restores at version 1.
+do $$ declare x t%rowtype; r jsonb; t1 uuid := gen_random_uuid(); t2 uuid := gen_random_uuid(); sid text; begin select * into x from t;
+  sid := 'kf05-s-' || x.ev;
+  insert into program_trash (id, event_id, program_id, session_id, snapshot) values (t1, x.ev, gen_random_uuid(), sid,
+    jsonb_build_object('id', gen_random_uuid()::text, 'event_id', x.ev, 'session_id', sid, 'name', 'Old section', 'version', 0, 'sort_order', 1, 'partition_id', gen_random_uuid()::text, 'section_label', 'Gone'));
+  r := restore_program_from_trash(t1, x.ev, x.owner_a);
+  if r->>'status' <> 'restored' or r->>'placement' <> 'end_of_show' then raise exception 'a section that is not at the tail must give end_of_show, got %', r; end if;
+  if (select version from programs where id::text = r->>'program_id') <> 1 then raise exception 'a version-0 cue must restore at version 1'; end if;
+  if (select partition_id from programs where id::text = r->>'program_id') is not null then raise exception 'the cue kept a section that is not at the tail'; end if;
+  insert into partitions (id, event_id, session_id, label, sort_order) select part, ev, sid, 'Tail section', 99 from t;
+  insert into programs (id, sort_order, session_id, name, event_id, partition_id) select tailc, 100, sid, 'Tail cue', ev, part from t;
+  insert into program_trash (id, event_id, program_id, session_id, snapshot) values (t2, x.ev, gen_random_uuid(), sid,
+    jsonb_build_object('id', gen_random_uuid()::text, 'event_id', x.ev, 'session_id', sid, 'name', 'Tail section member', 'version', 3, 'sort_order', 1, 'partition_id', x.part::text));
+  r := restore_program_from_trash(t2, x.ev, x.owner_a);
+  if r->>'status' <> 'restored' or r->>'placement' <> 'original_section' then raise exception 'the tail section must be kept, got %', r; end if;
+  if (select partition_id from programs where id::text = r->>'program_id') is distinct from x.part then raise exception 'the tail section was not kept'; end if;
+  if (select max(sort_order) from programs where session_id = sid) <> (select sort_order from programs where id::text = r->>'program_id') then raise exception 'the restored cue is not last'; end if;
+  -- nothing was renumbered: existing cues keep their sort_order
+  if (select sort_order from programs where id = x.tailc) <> 100 then raise exception 'a restore renumbered an existing cue'; end if;
+end $$;
+drop function pg_temp_boom_contact();
+drop function pg_temp_boom_claim();
 
 -- 6. Group delete keeps every contact, and the restore path is the same.
 insert into programs (id, sort_order, session_id, name, event_id, presenter_contact) select g1, 20, 'kf05-s-' || ev, 'Group one', ev, cg1 from t;

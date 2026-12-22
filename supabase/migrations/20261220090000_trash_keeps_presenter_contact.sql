@@ -9,6 +9,10 @@
 --
 -- It also adds delete_program_to_trash for the single-cue delete: the contact read, the snapshot and delete_program run in ONE transaction, so a failure at any step rolls back the others (no snapshot
 -- without a delete, no delete without a snapshot, no contact lost). Same audience rules: security definer, service role only; program_trash and program_contacts keep their own editor-read policies.
+--
+-- And restore_program_from_trash for the restore: claim the snapshot, put the cue back (its restricted contact returns through the existing trigger) and mark the snapshot restored, in ONE transaction. The snapshot
+-- row is locked (for update) first, so two simultaneous restores of one entry serialise and the second finds nothing to restore. Any failure, including one while the contact is restored, rolls everything back: the
+-- snapshot stays unclaimed and recoverable, and no cue or contact is left behind. A conflict answers with a status and changes nothing.
 begin;
 create or replace function ops_delete_cues(p_event_id uuid, p_user uuid, p_user_name text, p_versions jsonb)
 returns jsonb language plpgsql security definer set search_path = public as $$
@@ -53,4 +57,53 @@ begin
 end $$;
 revoke all on function delete_program_to_trash(uuid, uuid, uuid, text) from public, anon, authenticated;
 grant execute on function delete_program_to_trash(uuid, uuid, uuid, text) to service_role;
+
+create or replace function restore_program_from_trash(p_trash_id uuid, p_event_id uuid, p_user uuid)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  t program_trash%rowtype; snap jsonb; ver integer; sid text; room jsonb; wanted text; tail record; nxt integer;
+  placement text := 'end_of_show'; cols text; new_id text; has_tail boolean;
+begin
+  -- Lock the snapshot first: a concurrent restore (or the event being deleted) waits here and then re-checks restored_at / existence.
+  select * into t from program_trash where id = p_trash_id and event_id = p_event_id and restored_at is null for update;
+  if not found then return jsonb_build_object('status', 'not_found'); end if;
+  snap := t.snapshot;
+  if coalesce(jsonb_typeof(snap -> 'version'), '') <> 'number' or coalesce(snap ->> 'version', '') !~ '^[0-9]+$' then return jsonb_build_object('status', 'invalid_snapshot'); end if; -- version 0 (never edited) is a real version
+  ver := (snap ->> 'version')::integer;
+  new_id := snap ->> 'id';
+  sid := snap ->> 'session_id';
+  if sid is not null and not exists (select 1 from sessions where id::text = sid and event_id = p_event_id) then return jsonb_build_object('status', 'session_gone'); end if;
+  if snap ->> 'auditorium_id' is not null then
+    select to_jsonb(a) into room from auditoriums a where a.id::text = snap ->> 'auditorium_id';
+    if room is not null and room ->> 'deleted_at' is not null then return jsonb_build_object('status', 'room_deleted'); end if;
+  end if;
+  if exists (select 1 from programs where id::text = new_id) then return jsonb_build_object('status', 'id_in_use'); end if;
+  select sort_order, partition_id into tail from programs where event_id = p_event_id and session_id::text = coalesce(sid, '') order by sort_order desc limit 1;
+  has_tail := found;
+  nxt := coalesce(tail.sort_order, 0) + 1;
+  -- Sections are runs of neighbouring rows: the cue keeps its section only when that section is where the show now ends (or the show is empty and the section still exists); otherwise it goes unsectioned to the end.
+  wanted := snap ->> 'partition_id';
+  if wanted is not null then
+    if has_tail then
+      if tail.partition_id::text = wanted then placement := 'original_section'; end if;
+    elsif exists (select 1 from partitions where id::text = wanted and event_id = p_event_id) then placement := 'original_section';
+    end if;
+  end if;
+  snap := snap || jsonb_build_object('sort_order', nxt, 'version', ver + 1);
+  if placement = 'end_of_show' then snap := snap || jsonb_build_object('partition_id', null, 'section_label', null); end if;
+  -- Insert exactly the columns the snapshot carries (a column added later keeps its default). The BEFORE INSERT trigger on programs moves presenter_contact into the restricted table in this same statement.
+  select string_agg(quote_ident(attname), ', ') into cols from pg_attribute
+   where attrelid = 'public.programs'::regclass and attnum > 0 and not attisdropped and attgenerated = '' and snap ? attname::text;
+  begin
+    execute format('insert into programs (%1$s) select %1$s from jsonb_populate_record(null::programs, $1)', cols) using snap;
+  exception when unique_violation then
+    -- A cue with that id appeared between the check and the insert: a conflict, not a failure. The sub-transaction undid the insert and the snapshot is untouched. Any other unique violation is a real error and is re-raised.
+    if exists (select 1 from programs where id::text = new_id) then return jsonb_build_object('status', 'id_in_use'); end if;
+    raise;
+  end;
+  update program_trash set restored_at = now(), restored_by = p_user where id = p_trash_id;
+  return jsonb_build_object('status', 'restored', 'program_id', new_id, 'placement', placement);
+end $$;
+revoke all on function restore_program_from_trash(uuid, uuid, uuid) from public, anon, authenticated;
+grant execute on function restore_program_from_trash(uuid, uuid, uuid) to service_role;
 commit;

@@ -9,7 +9,9 @@ do $$ declare x upg_ids%rowtype; r jsonb; snap jsonb; begin select * into x from
   -- 2. an OLD snapshot has no contact and the upgrade does not invent one; it is still restorable (as the app does it) and does not touch the contact table
   if (select val from upg_before where label = 'legacy_snapshot_has_contact') <> 'false' then raise exception 'precondition: the legacy snapshot had a contact'; end if;
   select snapshot into snap from program_trash where program_id = x.pa;
-  insert into programs select * from jsonb_populate_record(null::programs, snap || jsonb_build_object('version', (snap->>'version')::int + 1, 'sort_order', 8));
+  r := restore_program_from_trash((select id from program_trash where program_id = x.pa and restored_at is null), x.ev, x.owner_u);
+  if r->>'status' <> 'restored' then raise exception 'an old snapshot could not be restored after the upgrade: %', r; end if;
+  if (select version from programs where id = x.pa) <> (snap->>'version')::int + 1 then raise exception 'an old snapshot restored at the wrong version'; end if;
   if exists (select 1 from program_contacts where program_id = x.pa) then raise exception 'a contact appeared for an old snapshot'; end if;
   -- 3. the new behaviour works on data that existed before the upgrade: a live cue with a contact is deleted and keeps it
   r := delete_program_to_trash(x.pc, x.ev, x.owner_u, 'Owner');
@@ -17,6 +19,7 @@ do $$ declare x upg_ids%rowtype; r jsonb; snap jsonb; begin select * into x from
   if (select snapshot->>'presenter_contact' from program_trash where program_id = x.pc) is distinct from x.contact_c then raise exception 'a cue that predates the upgrade lost its contact when deleted'; end if;
   -- 4. the new functions are still callable by the service role only
   if has_function_privilege('anon', 'delete_program_to_trash(uuid,uuid,uuid,text)', 'execute') or has_function_privilege('authenticated', 'delete_program_to_trash(uuid,uuid,uuid,text)', 'execute')
+     or has_function_privilege('anon', 'restore_program_from_trash(uuid,uuid,uuid)', 'execute') or has_function_privilege('authenticated', 'restore_program_from_trash(uuid,uuid,uuid)', 'execute')
      or has_function_privilege('anon', 'ops_delete_cues(uuid,uuid,text,jsonb)', 'execute') or has_function_privilege('authenticated', 'ops_delete_cues(uuid,uuid,text,jsonb)', 'execute') then raise exception 'a signed-in role can call a delete function'; end if;
   -- 5. clean up exactly what step 1 created, and prove the event's removal takes its snapshots and contacts with it
   delete from events where id = x.ev;

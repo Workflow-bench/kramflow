@@ -65,7 +65,7 @@ describe("deleted cue recovery", () => {
     fake.missing.add("program_trash");
     expect(await snapshotToTrash(fake.client as never, { eventId: "e1", row: cue, userId: "u", userName: "U" })).toBe("disabled");
     expect((await call("GET")).enabled).toBe(false);
-    expect((await call("POST", { trashId: "t" })).status).toBe(501);
+    expect((await call("POST", { trashId: "t" })).status).toBe(503); // fails closed: migration_required, nothing changed
   });
 });
 

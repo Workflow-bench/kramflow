@@ -187,17 +187,13 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
   const locked = await lockGuard(supabase, auth.eventId, [id], auth.userId);
   if (locked) return locked;
   const actorName = await getUserDisplayName(supabase, auth.userId);
-  // KF-05: the name for the activity entry is read first (the row is gone afterwards). The contact read, the snapshot and the delete are ONE operation (deleteCueToTrash): in a single database transaction where
-  // the prepared function exists, otherwise in order with the snapshot removed again if the delete fails. If the contact cannot be read nothing is deleted.
+  // KF-05: the name for the activity entry is read first (the row is gone afterwards). The contact read, the snapshot and the delete are ONE database transaction (delete_program_to_trash). Where that function is not
+  // installed the delete is REFUSED and nothing changes: there is no multi-request path that could lose a contact or leave an orphaned snapshot after a crash or a concurrent request.
   const { data: existing } = await supabase.from("programs").select("name").eq("id", id).eq("event_id", auth.eventId).maybeSingle();
   const done = await deleteCueToTrash(supabase, { eventId: auth.eventId, programId: id, userId: auth.userId, userName: actorName });
-  if (done.kind === "contact_unreadable") return NextResponse.json({ ok: false, error: "Couldn't read this cue's presenter contact, so nothing was deleted. Try again in a moment." }, { status: 503 });
-  if (done.kind === "error" || done.kind === "not_found") {
-    if (done.kind === "error") console.error("cue delete failed", { cleanup: done.cleanup });
-    return NextResponse.json({ ok: false, error: done.kind === "not_found" ? "That cue is already gone." : "Something went wrong. Nothing was deleted. Try again." }, { status: done.kind === "not_found" ? 404 : 500 });
-  }
-  const trash = done.restorable ? "saved" : "disabled";
+  if (done.kind === "migration_required") return NextResponse.json({ ok: false, code: "migration_required", error: "Deleting cues needs a database update (migration 20261220090000_trash_keeps_presenter_contact) that is not installed on this database yet. Nothing was deleted." }, { status: 503 });
+  if (done.kind === "error" || done.kind === "not_found") return NextResponse.json({ ok: false, error: done.kind === "not_found" ? "That cue is already gone." : "Something went wrong. Nothing was deleted. Try again." }, { status: done.kind === "not_found" ? 404 : 500 });
   await logActivityAs(supabase, auth.eventId, auth.userId, "programDelete", `Removed "${(existing as { name?: string } | null)?.name ?? "an item"}" from the cue sheet`);
-  await appendHistory(supabase, { eventId: auth.eventId, kind: "cue", objectId: id, action: "delete", actorId: auth.userId, actorName, summary: `Deleted "${(existing as { name?: string } | null)?.name ?? "a cue"}"${trash === "saved" ? " (restorable)" : ""}` });
-  return NextResponse.json({ ok: true, restorable: trash === "saved" });
+  await appendHistory(supabase, { eventId: auth.eventId, kind: "cue", objectId: id, action: "delete", actorId: auth.userId, actorName, summary: `Deleted "${(existing as { name?: string } | null)?.name ?? "a cue"}" (restorable)` });
+  return NextResponse.json({ ok: true, restorable: true });
 }
