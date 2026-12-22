@@ -8,7 +8,7 @@ import { programUpdateSchema, toProgramRow, type ProgramInput } from "@/lib/vali
 import { mergeFields } from "@/lib/plan/field-merge";
 import { casUpdateProgram } from "@/lib/server/program-write";
 import { readAuthorizedContact } from "@/lib/server/contacts";
-import { snapshotToTrash } from "@/lib/server/trash";
+import { deleteCueToTrash } from "@/lib/server/trash";
 import { appendHistory } from "@/lib/server/object-history";
 import { getUserDisplayName } from "@/lib/server/user-display-name";
 import { requiredFieldRefusal } from "@/lib/server/cue-form-policy";
@@ -88,7 +88,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   // the difference between "impractical" and "impossible": without it, a
   // known/leaked program id from a *different* event would still update
   // here as long as the version happened to match.
-  const cas = await casUpdateProgram(supabase, { id, eventId: auth.eventId, version: clientVersion, patch: toProgramRow(parsed.data) });
+  // C-001: only what the client SENT is written. The validator fills defaults for omitted fields (duration 0, status confirmed, A/V flags false...), and a default is not an edit.
+  const cas = await casUpdateProgram(supabase, { id, eventId: auth.eventId, version: clientVersion, patch: toProgramRow(sentOnly(parsed.data, json as Record<string, unknown>)) });
   const error = cas.kind === "error" ? cas.error : null;
   const data = cas.kind === "ok" ? [cas.row] : [];
   if (error) {
@@ -185,20 +186,14 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
   const supabase = supabaseAdmin();
   const locked = await lockGuard(supabase, auth.eventId, [id], auth.userId);
   if (locked) return locked;
-  // Captured before delete_program runs — the row (and its name) is gone
-  // afterward, and the activity entry should say what was removed, not
-  // just that something was.
-  const { data: existing } = await supabase.from("programs").select("*").eq("id", id).eq("event_id", auth.eventId).maybeSingle();
-  // KF-064: keep a snapshot so the cue can be restored. If the safety net cannot be written the delete still proceeds (the existing undo toast is
-  // unchanged) and the answer says restore is not available for this one; it never claims a restore point that does not exist.
   const actorName = await getUserDisplayName(supabase, auth.userId);
-  const trash = existing ? await snapshotToTrash(supabase, { eventId: auth.eventId, row: existing as Record<string, unknown>, userId: auth.userId, userName: actorName }) : "disabled";
-  const { error } = await supabase.rpc("delete_program", { p_id: id, p_event_id: auth.eventId });
-  if (error) {
-    console.error(error);
-    return NextResponse.json({ ok: false, error: "Something went wrong. Try again." }, { status: 500 });
-  }
+  // KF-05: the name for the activity entry is read first (the row is gone afterwards). The contact read, the snapshot and the delete are ONE database transaction (delete_program_to_trash). Where that function is not
+  // installed the delete is REFUSED and nothing changes: there is no multi-request path that could lose a contact or leave an orphaned snapshot after a crash or a concurrent request.
+  const { data: existing } = await supabase.from("programs").select("name").eq("id", id).eq("event_id", auth.eventId).maybeSingle();
+  const done = await deleteCueToTrash(supabase, { eventId: auth.eventId, programId: id, userId: auth.userId, userName: actorName });
+  if (done.kind === "migration_required") return NextResponse.json({ ok: false, code: "migration_required", error: "Deleting cues needs a database update (migration 20261220090000_trash_keeps_presenter_contact) that is not installed on this database yet. Nothing was deleted." }, { status: 503 });
+  if (done.kind === "error" || done.kind === "not_found") return NextResponse.json({ ok: false, error: done.kind === "not_found" ? "That cue is already gone." : "Something went wrong. Nothing was deleted. Try again." }, { status: done.kind === "not_found" ? 404 : 500 });
   await logActivityAs(supabase, auth.eventId, auth.userId, "programDelete", `Removed "${(existing as { name?: string } | null)?.name ?? "an item"}" from the cue sheet`);
-  await appendHistory(supabase, { eventId: auth.eventId, kind: "cue", objectId: id, action: "delete", actorId: auth.userId, actorName, summary: `Deleted "${(existing as { name?: string } | null)?.name ?? "a cue"}"${trash === "saved" ? " (restorable)" : ""}` });
-  return NextResponse.json({ ok: true, restorable: trash === "saved" });
+  await appendHistory(supabase, { eventId: auth.eventId, kind: "cue", objectId: id, action: "delete", actorId: auth.userId, actorName, summary: `Deleted "${(existing as { name?: string } | null)?.name ?? "a cue"}" (restorable)` });
+  return NextResponse.json({ ok: true, restorable: true });
 }

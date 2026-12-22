@@ -42,19 +42,19 @@ export function NavigationPrefsPanel({ workspace }: { workspace?: NavWorkspace }
       </div>
 
       {w.status === "unreadable" && (
-        <div role="status" className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-status-orange" data-nav-unreadable>
+        <div role="status" className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-status-orange" data-nav-unreadable>
           <p>Your saved shortcuts couldn&apos;t be read: this browser is blocking or failing storage access. The four defaults are shown as a fallback. Nothing stored has been changed. Saving is paused while storage can&apos;t be read, so a saved choice is never overwritten unread.</p>
           <div className="mt-2"><Button size="sm" variant="secondary" onClick={w.recheck} data-nav-recheck>Recheck storage</Button></div>
         </div>
       )}
       {w.status === "recovered" && (
-        <div role="status" className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-status-orange" data-nav-recovered>
+        <div role="status" className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-status-orange" data-nav-recovered>
           <p>A stored value for your shortcuts can&apos;t be used (it may be damaged or from another version), so the defaults are shown. It hasn&apos;t been changed or erased. Saving replaces it.</p>
           <div className="mt-2"><Button size="sm" variant="secondary" onClick={w.recheck} data-nav-recheck>Recheck storage</Button></div>
         </div>
       )}
       {review && (
-        <div role={w.attempted ? "status" : "alert"} className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-primary" data-nav-conflict={w.conflict || undefined} data-nav-unconfirmed={w.attempted ? (w.storedMatchesAttempt ? "matches" : "differs") : undefined}>
+        <div role={w.attempted ? "status" : "alert"} className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-primary" data-nav-conflict={w.conflict || undefined} data-nav-unconfirmed={w.attempted ? (w.storedMatchesAttempt ? "matches" : "differs") : undefined}>
           <p className="font-semibold">{w.attempted ? "Your last Save has no confirmed result." : "Your saved shortcuts changed while you were editing."}</p>
           {w.attempted ? (
             <p className="mt-1 break-words text-muted">

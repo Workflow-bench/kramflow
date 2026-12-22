@@ -7,6 +7,7 @@ import { type Browser, type Page } from "playwright-core";
 import { expect } from "@playwright/test";
 import { afterAll, beforeAll, describe, it, vi } from "vitest";
 import { prepare, STUBS, type Prepared } from "../run-authority/build";
+import { splitOf } from "../legibility";
 
 vi.setConfig({ testTimeout: 180_000 });
 // Settings 11 R1: a Save whose result could not be verified, through the REAL shared sign-out question and leave guard. Real Settings page, Navigation workspace, work-risk registry and AuthProvider (qa/nav/navprefs-signout-entry.tsx);
@@ -42,7 +43,7 @@ const seen = new WeakMap<Page, { path: string }[]>();
 const calls = async (p: Page) => (seen.get(p) ?? []).slice(); // recorded in the test process, so it survives the page leaving for the start page
 const box = (p: Page, n: RegExp) => p.getByRole("checkbox", { name: n });
 const menuSignOut = async (p: Page) => { const b = p.getByRole("button", { name: /^Sign out$/ }); if (!(await b.isVisible())) await p.locator("[data-account-trigger]").click(); await b.click(); };
-const question = (p: Page) => p.getByRole("alertdialog").filter({ hasText: "Sign out without saving?" });
+const question = (p: Page) => p.getByRole("alertdialog").filter({ hasText: "Sign out and discard local work?" });
 const KEY = "kf.nav.v1.user-aaaa";
 const startPage = (p: Page) => p.waitForURL((u) => u.pathname === "/" , { timeout: 20_000 }).then(() => true).catch(() => false);
 
@@ -231,7 +232,7 @@ describe("R1 an unconfirmed Save stays unconfirmed", () => {
     const p = await ready(); const dialogs: string[] = []; p.on("dialog", (d) => { dialogs.push(d.type()); void d.dismiss(); });
     await writtenButUnverified(p); await fault(p, {});
     await menuSignOut(p); await expect(question(p)).toContainText("no confirmed outcome"); expect(await calls(p)).toEqual([]);
-    await question(p).getByRole("button", { name: "Sign out anyway" }).click({ noWaitAfter: true }).catch(() => {}); // the dialog leaves with the page; outcomes are asserted below
+    await question(p).getByRole("button", { name: "Discard local work and sign out" }).click({ noWaitAfter: true }).catch(() => {}); // the dialog leaves with the page; outcomes are asserted below
     await expect.poll(async () => (await calls(p)).length).toBe(1); expect((await calls(p))[0].path).toBe("/api/auth/logout");
     expect(await startPage(p)).toBe(true); expect(dialogs).toEqual([]);
     expect(await p.evaluate((k) => localStorage.getItem(k), KEY)).toBe(WITH_READINESS);
@@ -252,6 +253,7 @@ describe("R1 an unconfirmed Save stays unconfirmed", () => {
         return { left: r.left, right: r.right, overflow: el.scrollWidth - el.clientWidth, vw: document.documentElement.clientWidth, buttons };
       });
       expect(m.buttons.length, label).toBe(3); expect(m.overflow, label).toBeLessThanOrEqual(1); expect(m.right, label).toBeLessThanOrEqual(m.vw + 1); expect(m.left, label).toBeGreaterThanOrEqual(-1);
+      expect(await splitOf(p, ["Coordinate", "Departments", "acknowledgements,"]), "words kept whole").toEqual([]);
       for (const b of m.buttons) { expect(b.h, label).toBeGreaterThanOrEqual(43.5); expect(b.r, label).toBeLessThanOrEqual(m.right + 1); expect(b.l, label).toBeGreaterThanOrEqual(m.left - 1); expect(b.clipped, label).toBeLessThanOrEqual(1); }
       if ((size.width === 320 && scale === 200) || (size.width === 1200 && scale === 100)) { await review(p).scrollIntoViewIfNeeded(); await p.screenshot({ path: path.join(process.env.R1_SHOTS ?? prepared.dir, `unconfirmed-${label}.png`) }); }
       await context.close();

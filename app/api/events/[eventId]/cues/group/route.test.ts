@@ -88,6 +88,18 @@ describe("group move (KF-060)", () => {
 });
 
 describe("group delete (KF-061)", () => {
+  it("a cue nobody has edited (version 0, the database default) can be previewed and then deleted or moved: the previewed 0 is accepted on confirm", async () => {
+    for (const id of ["a", "b"]) fake.rows("programs").find((x) => x.id === id)!.version = 0;
+    const p = await call({ action: "delete", cueIds: ["a", "b"] });
+    expect(p.effect.versions).toEqual({ a: 0, b: 0 });
+    const r = await call({ action: "delete", cueIds: ["a", "b"], versions: p.effect.versions, confirm: true });
+    expect(r, JSON.stringify(r)).toMatchObject({ status: 200 });
+    expect(fake.rows("program_trash").map((x) => x.program_id).sort()).toEqual(["a", "b"]);
+    for (const id of ["c"]) fake.rows("programs").find((x) => x.id === id)!.version = 0;
+    const m2 = await preview({ cueIds: ["c"] });
+    expect(m2.effect.versions).toEqual({ c: 0 });
+    expect(await preview({ cueIds: ["c"], versions: m2.effect.versions, confirm: true })).toMatchObject({ status: 200 });
+  });
   it("deletes the group together into Deleted cues, restorable; a stale cue deletes nothing; the effect says what is kept", async () => {
     fake.seed("requirements", [{ id: "r1", event_id: "e1", scope_level: "cue", scope_id: "a", title: "Mic" }]);
     const p = await call({ action: "delete", cueIds: ["a", "b"] });
@@ -107,7 +119,10 @@ describe("pure effect text", () => {
   it("rejects bad requests and states minutes and fixed times", () => {
     expect(validateGroupRequest({ cueIds: [] })).toMatchObject({ ok: false });
     expect(validateGroupRequest({ cueIds: Array.from({ length: 51 }, (_, i) => String(i)) })).toMatchObject({ ok: false });
-    expect(validateGroupRequest({ cueIds: ["a"], versions: { a: 0 } })).toMatchObject({ ok: false });
+    // Version 0 is a real version (a cue nobody has edited is at 0, programs.version defaults to 0) and must be accepted; only a non-integer or negative version is refused.
+    expect(validateGroupRequest({ cueIds: ["a"], versions: { a: 0 } })).toMatchObject({ ok: true, versions: { a: 0 } });
+    for (const bad of [-1, 1.5, "1", null, NaN]) expect(validateGroupRequest({ cueIds: ["a"], versions: { a: bad } }), String(bad)).toMatchObject({ ok: false });
+    expect(validateGroupRequest({ cueIds: ["a"], versions: [0] })).toMatchObject({ ok: false });
     const s = [{ id: "a", name: "A", duration: 5, start_time: "09:00", time_is_computed: false, partition_id: null, version: 2 }];
     expect(moveEffect(s, { fromLabel: "X", toLabel: "Y", wholeSection: false, refs: { requirements: 0, records: 0, splitParentChild: 0, stageClear: 0 } }).sentence).toContain("fixed start time");
     expect(deleteEffect(s, { label: "X", refs: { requirements: 0, records: 0, splitParentChild: 0, stageClear: 0 } }).sentence).toContain("kept in Deleted cues");

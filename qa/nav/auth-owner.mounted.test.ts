@@ -139,7 +139,7 @@ describe("M1: the real AuthProvider fences every sign-out result by its owner", 
 });
 
 describe("M4: the question comes BEFORE any request (real provider, shared by every entry point that calls lock/signOutEverywhere)", () => {
-  it("unsaved work: no request until the person decides; Keep editing / Escape / backdrop send NOTHING; Sign out anyway sends one and leaves without a second prompt", async (ctx) => {
+  it("unsaved work: no request until the person decides; Keep editing / Escape / backdrop send NOTHING; Discard local work and sign out sends one and leaves without a second prompt", async (ctx) => {
     SKIP(ctx);
     const p = await open(); await seed(p, A);
     await p.evaluate(() => (window as any).__setRisk("unsaved"));
@@ -158,7 +158,7 @@ describe("M4: the question comes BEFORE any request (real provider, shared by ev
       await expect(confirmDlg(p)).toHaveCount(0);
     }
     expect((await nets(p)).length).toBe(before); await expect(ident(p)).toHaveText(A); expect(await hasSentinel(p, A)).toBe(true);
-    await act(p, "lock", "GO"); await confirmDlg(p).getByRole("button", { name: "Sign out anyway" }).click();
+    await act(p, "lock", "GO"); await confirmDlg(p).getByRole("button", { name: "Discard local work and sign out" }).click();
     await expect.poll(async () => (await nets(p)).length).toBe(before + 1);
     await X(p, "ack", 0);
     expect(await away(p)).toBe(true); // left for the start page with the unsaved-work prompt bypassed (a second Stay/Leave trap would have kept the page)
@@ -186,7 +186,7 @@ describe("M4: the question comes BEFORE any request (real provider, shared by ev
     }
     expect((await nets(p)).length).toBe(0);
     await p.evaluate(() => (window as any).__setRisk("unsaved"));
-    await act(p, "global", "G-go", A, ATT(11)); await confirmDlg(p).getByRole("button", { name: "Sign out anyway" }).click();
+    await act(p, "global", "G-go", A, ATT(11)); await confirmDlg(p).getByRole("button", { name: "Discard local work and sign out" }).click();
     await expect.poll(async () => (await nets(p)).length).toBe(1);
     await p.context().close();
   });
@@ -206,6 +206,75 @@ describe("M4: the question comes BEFORE any request (real provider, shared by ev
     const p = await open();
     await act(p, "lock", "K"); await expect.poll(async () => (await nets(p)).length).toBe(1);
     await expect(confirmDlg(p)).toHaveCount(0);
+    await p.context().close();
+  });
+});
+
+// KF-17: local work kept on this device (drafts and queued notes, any event) is asked about by the REAL provider, never sent by a sign-out, and removed only after a CONFIRMED sign-out the person chose with the work in view,
+// for that one account only.
+const DRAFT = (id: string, ev = "event-1") => `kramflow-draft:records:${id}:${ev}:comment`;
+const QUEUE = (id: string, ev = "event-1") => `kramflow-draft:records:${id}:${ev}:queue`;
+const QID = "11111111-1111-4111-8111-111111111111";
+async function seedWork(p: Page, id: string, state: "queued" | "sending" | "unknown" = "queued") {
+  await p.evaluate(([d, q, qid, st]) => {
+    localStorage.setItem(d, JSON.stringify({ v: 1, savedAt: Date.now(), data: { body: "typed" } }));
+    localStorage.setItem(q, JSON.stringify({ v: 1, savedAt: Date.now(), data: { entries: [{ id: qid, seq: 1, kind: "comment", data: { body: "waiting" }, createdAt: Date.now(), state: st, note: null }], gone: {} } }));
+  }, [DRAFT(id), QUEUE(id), QID, state]);
+}
+const stored = (p: Page) => p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("kramflow-draft:records:")).sort());
+describe("KF-17: sign-out and the work kept on this device (real provider)", () => {
+  it("Keep editing sends nothing and removes nothing; Discard sends ONE sign-out request and, only after it is confirmed, removes this account's work in every event and nothing of another account", async (ctx) => {
+    SKIP(ctx);
+    const p = await open(); await seedWork(p, A); await p.evaluate(([k]) => localStorage.setItem(k, JSON.stringify({ v: 1, savedAt: Date.now(), data: { body: "b" } })), [DRAFT(B)]);
+    await p.evaluate(([k]) => localStorage.setItem(k, JSON.stringify({ v: 1, savedAt: Date.now(), data: { body: "other event" } })), [DRAFT(A, "event-2")]);
+    const all = await stored(p);
+    await act(p, "lock", "K");
+    await expect(confirmDlg(p)).toContainText("1 note is waiting to send. It will not be sent when you sign out.");
+    await expect(confirmDlg(p)).toContainText("2 unsent drafts");
+    await expect(confirmDlg(p)).toContainText("Signing out sends nothing");
+    await expect(confirmDlg(p)).not.toContainText(/recover|restore|auto-?saved|will be sent/i);
+    expect((await nets(p)).length).toBe(0);
+    await confirmDlg(p).getByRole("button", { name: "Keep editing" }).click();
+    await expect.poll(() => result(p, "K")).toBe(true);
+    expect((await nets(p)).length).toBe(0); expect(await stored(p)).toEqual(all);
+    await act(p, "lock", "GO"); await confirmDlg(p).getByRole("button", { name: "Discard local work and sign out" }).click();
+    await expect.poll(async () => (await nets(p)).length).toBe(1);
+    expect((await nets(p))[0].path).toBe("/api/auth/logout");
+    expect(await stored(p), "nothing is removed before the server answers").toEqual(all);
+    await X(p, "ack", 0);
+    expect(await away(p)).toBe(true);
+    expect(await stored(p)).toEqual([DRAFT(B)]); // every event and kind of A is gone; B's work is untouched
+    await p.context().close();
+  });
+  it("a sign-out the server does not confirm (refused, lost, wrong scope) removes NOTHING and the person is told it was not confirmed", async (ctx) => {
+    SKIP(ctx);
+    for (const how of ["refuse", "lose"] as const) {
+      const p = await open(); await seedWork(p, A, "unknown");
+      const all = await stored(p);
+      await act(p, "lock", "K");
+      await expect(confirmDlg(p)).toContainText("no confirmed outcome");
+      await expect(confirmDlg(p)).toContainText("does not cancel or undo a request that was already sent");
+      await confirmDlg(p).getByRole("button", { name: "Discard local work and sign out" }).click();
+      await expect.poll(async () => (await nets(p)).length).toBe(1);
+      if (how === "refuse") await X(p, "respond", 0, 500, { ok: false }); else await X(p, "lose", 0);
+      await expect.poll(() => result(p, "K")).toBe(false); // NOT CONFIRMED is reported to the caller
+      expect(await stored(p), "an unconfirmed sign-out discards nothing").toEqual(all);
+      await expect(ident(p)).toHaveText(A);
+      expect(await stays(p)).toBe(true);
+      await p.context().close();
+    }
+  });
+  it("a session that ends by itself (another tab, expiry) discards nothing; and with no local work the request goes straight out", async (ctx) => {
+    SKIP(ctx);
+    let p = await open(); await seedWork(p, A);
+    const all = await stored(p);
+    await p.evaluate(() => (window as any).__sb.signedOut());
+    await expect(ident(p)).toHaveText("none");
+    expect(await stored(p)).toEqual(all);
+    await p.context().close();
+    p = await open();
+    await act(p, "lock", "CLEAN");
+    await expect.poll(async () => (await nets(p)).length).toBe(1); await expect(confirmDlg(p)).toHaveCount(0);
     await p.context().close();
   });
 });

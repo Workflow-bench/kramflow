@@ -1,5 +1,7 @@
 name: CI
 
+# Everything runs against a throwaway Supabase stack on the runner (ci/supabase, supabase/migrations). This workflow
+# reads no repository secrets: no hosted database, service key, email key or shared test account.
 on:
   push:
     branches: ["**"]
@@ -9,22 +11,23 @@ on:
 permissions:
   contents: read
 
-# The E2E job (auth-golden-path.spec.ts) logs into one shared Supabase test
-# account and mutates its events, so two runs executing at once race each
-# other (concurrent logins, one run's beforeEach cleanup deleting events
-# out from under another run's assertions, the account tripping the 3-event
-# free-tier cap). Scoping the group to just the workflow name (no ref/branch
-# in the key) queues every run repo-wide behind whichever is already in
-# flight instead of letting them stomp on the shared account in parallel.
+# Kept repo-wide for now: branches that still carry the previous workflow share one hosted test account and must not run
+# beside each other. Once no such branch remains, this can become per-ref.
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
 
 jobs:
-  ci:
+  unit-e2e:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      STACK_DIR: ${{ github.workspace }}/../kf-stack
+      CI_ENV_FILE: ${{ github.workspace }}/../kf-ci.env
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
@@ -48,50 +51,182 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      # GitHub withholds repo secrets from pull_request runs authored by
-      # Dependabot, so these steps would just fail on every dependency-bump
-      # PR. Rather than switch to pull_request_target for secrets (that runs
-      # the bumped dependency's own install/build scripts with full secrets
-      # in scope on a checkout of the PR's exact — dependency-controlled —
-      # code, i.e. a "pwn request": CodeQL flags this as
-      # actions/untrusted-checkout/critical), skip the secret-requiring
-      # steps for Dependabot and rely on typecheck/lint/unit-test above for
-      # its PRs. Build and E2E still run in full for every human-authored
-      # PR and every push to a branch.
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: 3.0.0
+
+      # `supabase start` applies every migration in order to an empty database and fails if one does not apply. Its
+      # output prints the stack's keys, so it goes to a file; only lines without keys are shown if it fails.
+      - name: Start local Supabase
+        timeout-minutes: 15
+        run: |
+          node scripts/ci/local-stack.mjs prepare "$STACK_DIR"
+          if ! supabase start --workdir "$STACK_DIR" -x studio,imgproxy,edge-runtime,logflare,vector,mailpit,postgres-meta,supavisor,storage-api > "$RUNNER_TEMP/supabase-start.log" 2>&1; then
+            grep -viE "key|secret|token|jwt|password|postgresql://" "$RUNNER_TEMP/supabase-start.log" | tail -60
+            exit 1
+          fi
+          node scripts/ci/local-stack.mjs env "$STACK_DIR" "$CI_ENV_FILE"
+
+      - name: Check required services
+        run: |
+          set -a; . "$CI_ENV_FILE"; set +a
+          curl -fsS -o /dev/null "$NEXT_PUBLIC_SUPABASE_URL/auth/v1/health" -H "apikey: $NEXT_PUBLIC_SUPABASE_ANON_KEY"
+          curl -fsS -o /dev/null "$NEXT_PUBLIC_SUPABASE_URL/rest/v1/events?select=id&limit=1" -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY"
+          docker ps --format '{{.Names}} {{.Status}}' | grep kramflow-ci
+          echo "migrations applied: $(docker exec supabase_db_kramflow-ci psql -U postgres -At -c 'select count(*) from supabase_migrations.schema_migrations') of $(ls supabase/migrations/*.sql | wc -l)"
+          test "$(docker exec supabase_db_kramflow-ci psql -U postgres -At -c 'select count(*) from supabase_migrations.schema_migrations')" = "$(ls supabase/migrations/*.sql | wc -l)"
+
+      # SQL checks on the real database (the isolated local stack only): role matrix on the real policies, atomic delete with a failure injected between the steps, restore, group delete, permanent deletion.
+      - name: SQL checks (KF-05, local stack)
+        run: docker exec -i supabase_db_kramflow-ci psql -U postgres -v ON_ERROR_STOP=1 -q < supabase/tests/trash_presenter_contact.sql
+
       - name: Build
-        if: github.actor != 'dependabot[bot]'
-        run: npm run build
-        env:
-          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+        run: |
+          set -a; . "$CI_ENV_FILE"; set +a
+          npm run build
 
-      - name: Unit tests
-        run: npm test
-
-      - name: Install Playwright browsers
-        if: github.actor != 'dependabot[bot]'
+      # For the E2E test below.
+      - name: Install Playwright browser
         run: npx playwright install --with-deps chromium
 
-      # e2e/auth-golden-path.spec.ts skips itself with a clear message if
-      # E2E_TEST_EMAIL/PASSWORD aren't set, so this step is safe even
-      # before the test account secrets exist. SUPABASE_SERVICE_ROLE_KEY
-      # is needed here (not in the Build step above) because Playwright's
-      # webServer boots a real dev server that performs real writes
-      # (event creation) during the test.
-      - name: E2E tests
-        if: github.actor != 'dependabot[bot]'
-        run: npm run test:e2e
-        env:
-          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          E2E_TEST_EMAIL: ${{ secrets.E2E_TEST_EMAIL }}
-          E2E_TEST_PASSWORD: ${{ secrets.E2E_TEST_PASSWORD }}
+      # No Supabase variables here: these tests use fixtures and fakes. The mounted browser suites run in the `browser` job.
+      - name: Unit and route tests
+        run: npm test -- --exclude "**/*.mounted.test.ts" --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/vitest.json"
 
-      - name: Upload Playwright report on failure
-        if: failure() && github.actor != 'dependabot[bot]'
-        uses: actions/upload-artifact@v7
+      - name: No skipped tests
+        run: node scripts/ci/assert-skips.mjs "$RUNNER_TEMP/vitest.json"
+
+      - name: E2E tests (local stack)
+        timeout-minutes: 10
+        run: |
+          set -a; . "$CI_ENV_FILE"; set +a
+          KRAMFLOW_CI_ENV_FILE="$CI_ENV_FILE" node scripts/ci/provision-ci-account.mjs
+          set -a; . "$CI_ENV_FILE"; set +a
+          npm run test:e2e
+
+      - name: Remove the local stack
+        if: always()
+        run: |
+          if [ -d "$STACK_DIR/supabase" ]; then supabase stop --workdir "$STACK_DIR" --no-backup > /dev/null 2>&1 || echo "::warning::supabase stop failed"; fi
+          rm -f "$CI_ENV_FILE"
+          echo "containers left: $(docker ps -a --format '{{.Names}}' | grep -c kramflow-ci || true)"
+          echo "volumes left: $(docker volume ls --format '{{.Name}}' | grep -c kramflow-ci || true)"
+
+  # The mounted browser suites, in their own job. The previous workflow installed the browser after `npm test`, so these
+  # suites skipped themselves in CI and had never run there. They now must launch a browser. This job is separate so a
+  # layout failure here is visible without hiding the build and E2E result in `ci`.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
         with:
-          name: playwright-report
-          path: test-results/
-          retention-days: 7
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # poppler-utils is what the print/PDF suite needs.
+      - name: Install Playwright browser and PDF tools
+        run: |
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y -qq poppler-utils
+
+      - name: Mounted browser tests
+        env:
+          QA_REQUIRE_BROWSER: "1"
+        run: npx vitest run .mounted.test.ts --maxWorkers=3 --testTimeout=60000 --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/vitest-browser.json"
+
+      - name: No unexpected skips
+        if: ${{ !cancelled() }}
+        run: node scripts/ci/assert-skips.mjs "$RUNNER_TEMP/vitest-browser.json"
+
+      # The step above renders the runner's fallback font. The same suites run again with Inter, the face users see.
+      - name: Mounted browser tests with the app's font
+        if: ${{ !cancelled() }}
+        env:
+          QA_REQUIRE_BROWSER: "1"
+          QA_FONT: inter
+        run: npx vitest run .mounted.test.ts --maxWorkers=3 --testTimeout=60000 --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/vitest-inter.json"
+
+      - name: No unexpected skips (app font)
+        if: ${{ !cancelled() }}
+        run: node scripts/ci/assert-skips.mjs "$RUNNER_TEMP/vitest-inter.json"
+
+  # The upgrade path for the newest migration: a stack built WITHOUT it (an existing schema with data from the previous release), then the migration is applied on top, then checked. Local stack only.
+  migration-upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      STACK_DIR: ${{ github.workspace }}/../kf-upgrade-stack
+      HELD: 20261220090000_trash_keeps_presenter_contact.sql
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: 3.0.0
+
+      - name: Start the previous schema
+        timeout-minutes: 15
+        run: |
+          node scripts/ci/local-stack.mjs prepare "$STACK_DIR" --hold "$HELD"
+          if ! supabase start --workdir "$STACK_DIR" -x studio,imgproxy,edge-runtime,logflare,vector,mailpit,postgres-meta,supavisor,storage-api > "$RUNNER_TEMP/supabase-start.log" 2>&1; then
+            grep -viE "key|secret|token|jwt|password|postgresql://" "$RUNNER_TEMP/supabase-start.log" | tail -60
+            exit 1
+          fi
+          echo "migrations applied before: $(docker exec supabase_db_kramflow-ci psql -U postgres -At -c 'select count(*) from supabase_migrations.schema_migrations') (files: $(ls supabase/migrations/*.sql | wc -l), one held back)"
+          test "$(docker exec supabase_db_kramflow-ci psql -U postgres -At -c 'select count(*) from supabase_migrations.schema_migrations')" = "$(( $(ls supabase/migrations/*.sql | wc -l) - 1 ))"
+
+      - name: Seed data the previous release left behind
+        run: docker exec -i supabase_db_kramflow-ci psql -U postgres -v ON_ERROR_STOP=1 -q < supabase/tests/upgrade/trash_contact_before.sql
+
+      - name: Apply the new migration on top
+        run: |
+          cp "supabase/migrations/$HELD" "$STACK_DIR/supabase/migrations/$HELD"
+          supabase migration up --workdir "$STACK_DIR" --local > "$RUNNER_TEMP/migration-up.log" 2>&1 || { grep -viE "key|secret|token|jwt|password|postgresql://" "$RUNNER_TEMP/migration-up.log" | tail -40; exit 1; }
+          echo "migrations applied after: $(docker exec supabase_db_kramflow-ci psql -U postgres -At -c 'select count(*) from supabase_migrations.schema_migrations') of $(ls supabase/migrations/*.sql | wc -l)"
+          test "$(docker exec supabase_db_kramflow-ci psql -U postgres -At -c 'select count(*) from supabase_migrations.schema_migrations')" = "$(ls supabase/migrations/*.sql | wc -l)"
+
+      - name: Check the upgraded database
+        run: docker exec -i supabase_db_kramflow-ci psql -U postgres -v ON_ERROR_STOP=1 -q < supabase/tests/upgrade/trash_contact_after.sql
+
+      - name: Run the migration again (it must be harmless) and repeat the SQL checks
+        run: |
+          docker exec -i supabase_db_kramflow-ci psql -U postgres -v ON_ERROR_STOP=1 -q < "supabase/migrations/$HELD"
+          docker exec -i supabase_db_kramflow-ci psql -U postgres -v ON_ERROR_STOP=1 -q < supabase/tests/trash_presenter_contact.sql
+
+      - name: Remove the local stack
+        if: always()
+        run: |
+          if [ -d "$STACK_DIR/supabase" ]; then supabase stop --workdir "$STACK_DIR" --no-backup > /dev/null 2>&1 || echo "::warning::supabase stop failed"; fi
+          echo "containers left: $(docker ps -a --format '{{.Names}}' | grep -c kramflow-ci || true)"
+          echo "volumes left: $(docker volume ls --format '{{.Name}}' | grep -c kramflow-ci || true)"
+
+  # Branch protection requires the check named `ci`. It succeeds only when every job above succeeded: a failed, cancelled
+  # or skipped job fails it.
+  ci:
+    needs: [unit-e2e, browser, migration-upgrade]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require unit, E2E and browser jobs
+        env:
+          UNIT_E2E: ${{ needs.unit-e2e.result }}
+          BROWSER: ${{ needs.browser.result }}
+          UPGRADE: ${{ needs.migration-upgrade.result }}
+        run: |
+          echo "unit-e2e=$UNIT_E2E browser=$BROWSER migration-upgrade=$UPGRADE"
+          test "$UNIT_E2E" = success && test "$BROWSER" = success && test "$UPGRADE" = success

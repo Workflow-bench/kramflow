@@ -123,7 +123,7 @@ export function ConfirmDialog({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.25, ease: "easeOut" }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm px-3 py-3 sm:px-6 sm:py-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm px-3 max-[359px]:px-fit-3 py-3 sm:px-6 sm:py-4"
           onClick={loading ? undefined : onCancel}
         >
           <motion.div
@@ -141,7 +141,7 @@ export function ConfirmDialog({
             // chrome and zoom are respected). The actions stay put; the title, description
             // and body scroll together, so neither a long title nor a long checklist can
             // push the actions off screen, and nothing is clipped where a keyboard can't reach.
-            className="flex w-full max-w-sm max-h-[calc(100dvh-1.5rem)] flex-col rounded-panel bg-card p-4 sm:max-h-[calc(100dvh-2rem)] sm:p-6 focus:outline-none"
+            className="flex w-full max-w-sm max-h-[calc(100dvh-1.5rem)] flex-col rounded-panel bg-card p-4 max-[359px]:px-[16px] sm:max-h-[calc(100dvh-2rem)] sm:p-6 focus:outline-none"
             onClick={(e) => e.stopPropagation()}
           >
             <div
@@ -153,7 +153,7 @@ export function ConfirmDialog({
               aria-labelledby={regionScrolls ? titleId : undefined}
               className="min-h-0 flex-1 overflow-y-auto overscroll-contain break-words -mx-1 px-1 rounded-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
-            <h2 id={titleId} className="text-console-lg text-primary break-words">
+              <h2 id={titleId} className="text-console-lg text-primary break-words">
               {title}
             </h2>
             {description && (

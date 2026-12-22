@@ -43,7 +43,7 @@ const seen = new WeakMap<Page, { path: string }[]>();
 const calls = async (p: Page) => (seen.get(p) ?? []).slice(); // recorded in the test process, so it survives the page leaving for the start page
 const box = (p: Page, n: RegExp) => p.getByRole("checkbox", { name: n });
 const menuSignOut = async (p: Page) => { const b = p.getByRole("button", { name: /^Sign out$/ }); if (!(await b.isVisible())) await p.locator("[data-account-trigger]").click(); await b.click(); };
-const question = (p: Page) => p.getByRole("alertdialog").filter({ hasText: "Sign out without saving?" });
+const question = (p: Page) => p.getByRole("alertdialog").filter({ hasText: "Sign out and discard local work?" });
 const KEY = "kf.nav.v1.user-aaaa";
 const raw = (p: Page) => p.evaluate((k) => localStorage.getItem(k), KEY);
 

@@ -86,15 +86,13 @@ describe("F4: restore keeps identity and moves the version FORWARD", () => {
     expect(seen).toEqual([...seen].sort((a, b) => a - b));
     expect(new Set(seen).size).toBe(seen.length);
   });
-  it("an interrupted restore (insert fails) releases the claim so it can be tried again; a failure to release says it is stuck", async () => {
+  it("a restore that fails inside the database transaction changes nothing, so it can be tried again", async () => {
     trash("t1", 7);
-    const orig = fake.client.from;
-    let fail = true;
-    (fake.client as { from: unknown }).from = (table: string) => { const q = orig(table); if (table === "programs" && fail) { const ins = q.insert; q.insert = (...a: unknown[]) => { const r = ins(...a); r.then = (res: (v: unknown) => unknown) => Promise.resolve({ data: null, error: { code: "XX000", message: "boom" } }).then(res); return r; }; } return q; };
+    fake.rpcHandlers.restore_program_from_trash = () => ({ data: null, error: { code: "XX000", message: "boom" } });
     expect(await restoreFromTrash(db, { eventId: "e1", trashId: "t1", userId: "mgr" })).toEqual({ kind: "error" });
     expect(fake.rows("program_trash")[0].restored_at).toBeNull();
     expect(fake.rows("programs")).toHaveLength(0);
-    fail = false;
+    delete fake.rpcHandlers.restore_program_from_trash;
     expect(await restoreFromTrash(db, { eventId: "e1", trashId: "t1", userId: "mgr" })).toMatchObject({ kind: "restored" });
     expect(fake.rows("programs")).toHaveLength(1);
   });

@@ -86,7 +86,7 @@ export function ConnectionsPanel({ c }: { c: ConnectionsApi }) {
   return (
     <div className="flex min-w-0 flex-col gap-4 [&_p]:[overflow-wrap:anywhere]" data-connections data-load="ready">
       {intro}
-      {c.stale && <p role="status" className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-status-orange" data-connections-stale>{c.stale} <button type="button" className="cursor-pointer underline underline-offset-2" onClick={c.refresh}>Refresh</button></p>}
+      {c.stale && <p role="status" className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-status-orange" data-connections-stale>{c.stale} <button type="button" className="cursor-pointer underline underline-offset-2" onClick={c.refresh}>Refresh</button></p>}
       <div className="flex flex-wrap items-center gap-2">
         <Button id="add-connection-btn" size="sm" variant="primary" disabled={!canAdd} aria-describedby={addWhy ? "why-add-conn" : undefined} onClick={c.openNew}>Add connection</Button>
         <Button size="sm" variant="ghost" onClick={c.refresh} loading={c.busy}>Refresh</Button>
@@ -242,7 +242,7 @@ function Editor({ c }: { c: ConnectionsApi }) {
       {errList.length > 1 && <div role="alert" className="mt-2 rounded-control border border-status-red/40 px-3 py-2 text-console-sm text-primary" data-error-summary tabIndex={-1}><p className="font-medium text-status-red">Fix these before saving:</p><ul className="list-disc pl-5">{errList.map(([k, v]) => <li key={k}>{v}</li>)}</ul></div>}
       {e.errors._ && errList.length === 1 && <p role="alert" className="mt-2 text-console-sm text-status-red" data-editor-error>{e.errors._}</p>}
       {e.stale && (
-        <div role="alert" className="mt-3 rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-primary" data-edit-stale>
+        <div role="alert" className="mt-3 rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-primary" data-edit-stale>
           <p>This connection was changed somewhere else since you opened it. Nothing was saved and your edits are still here.{e.stale.phase === "ready" && <> Stored now: name “{e.stale.label}”{e.stale.row && <>, {e.stale.row.enabled ? "on" : "paused"}, revision {e.stale.row.revision}</>}.</>}</p>
           {e.stale.phase === "reading" && <p className="mt-1 text-muted" role="status" data-stale-reading>Reading the stored values…</p>}
           {e.stale.phase === "failed" && <p className="mt-1 text-status-red" data-stale-failed>The stored values couldn&apos;t be read, so no choice can be made yet. <button type="button" className="cursor-pointer underline" onClick={c.rereadStored}>Try reading again</button></p>}
@@ -255,7 +255,7 @@ function Editor({ c }: { c: ConnectionsApi }) {
         </div>
       )}
       {e.note && <p role="status" className="mt-2 text-console-sm text-muted" data-editor-note>{e.note}</p>}
-      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 [&>*]:min-w-0">
+      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-[repeat(auto-fit,minmax(min(100%,max(10rem,calc(50%-0.375rem))),1fr))] [&>*]:min-w-0">
         {/* The Name error keeps its established id (err-label); the Source error is the shared field error, described on the Select trigger. */}
         <FormField label="Name" hint="What people will call this source, up to 80 characters.">
           <Input autoFocus value={f.label} maxLength={80} onChange={(ev) => c.setField("label", ev.target.value)} aria-invalid={!!err("label")} aria-describedby={err("label") ? "err-label" : undefined} />
@@ -267,7 +267,7 @@ function Editor({ c }: { c: ConnectionsApi }) {
         {field("path", "Path on that source (starts with /)", "For example /v1/jobs. The page the source publishes its records on.")}
       </div>
       <Disclosure className="mt-3" data-advanced title="Advanced setup: how records are recognised and what is copied" description="Record id, version and time fields, which fields are copied, and record links.">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 [&>*]:min-w-0">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-[repeat(auto-fit,minmax(min(100%,max(10rem,calc(50%-0.375rem))),1fr))] [&>*]:min-w-0">
           {field("idField", "Record id field")}
           {field("versionField", "Version field")}
           {field("updatedAtField", "Updated-at field")}

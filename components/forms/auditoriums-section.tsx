@@ -66,7 +66,7 @@ export function AuditoriumsSection({ a }: { a: AuditoriumsApi }) {
       )}
 
       {a.undoable && (
-        <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-panel border border-line bg-card px-4 py-3 text-console-sm" data-undo>
+        <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-panel border border-line bg-card px-fit-4 py-3 text-console-sm" data-undo>
           <span className="min-w-0 [overflow-wrap:anywhere]">Deleted &ldquo;{cut(a.undoable.name)}&rdquo;. It can be restored.</span>
           <span className="flex gap-2">
             {canEdit && <Button size="sm" variant="secondary" onClick={() => void a.restore(a.undoable!.id)} disabled={a.roomBusy(a.undoable.id)}>Undo</Button>}
@@ -131,7 +131,7 @@ export function AuditoriumsSection({ a }: { a: AuditoriumsApi }) {
                             {e.notice && <p role="alert" className="text-console-meta text-status-orange [overflow-wrap:anywhere]">{e.notice}</p>}
                           </form>
                           {e.conflict && (
-                            <div role="alert" className="flex flex-col gap-3 rounded-panel border border-status-orange/30 bg-card px-4 py-3" data-conflict data-conflict-room={r.id}>
+                            <div role="alert" className="flex flex-col gap-3 rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3" data-conflict data-conflict-room={r.id}>
                               <p className="text-console-sm text-status-orange">The room “{e.conflict.openedFrom.name}” was renamed somewhere else after you opened it. Nothing was saved, and your text is kept.</p>
                               <dl className="grid grid-cols-1 gap-x-3 gap-y-0.5 text-console-sm sm:grid-cols-[auto_minmax(0,1fr)]">
                                 <dt className="text-muted-2">Yours</dt><dd className="mb-2 [overflow-wrap:anywhere] sm:mb-0">{e.conflict.mine}</dd>
@@ -146,7 +146,7 @@ export function AuditoriumsSection({ a }: { a: AuditoriumsApi }) {
                         </div>
                       ) : (
                         // Name and usage on one side, actions on the other from 640px up; below that the actions sit in their own row under every room, so rows do not change shape with the length of a name.
-                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-x-4">
+                        <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-x-4 sm:[&>*:first-child]:grow sm:[&>*:first-child]:basis-[min(12rem,100%)]">
                           <div className="flex min-w-0 flex-col gap-0.5">
                             <span className="font-medium [overflow-wrap:anywhere]" data-room-name>{r.name}{sameName ? <span className="font-normal text-muted-2"> · ID …{tail(r.id)}</span> : null}</span>
                             <span className={`text-console-meta ${usageTone(r)}`} data-usage>{usageText(r)}</span>
@@ -172,7 +172,7 @@ export function AuditoriumsSection({ a }: { a: AuditoriumsApi }) {
       {a.lifecycle && a.rooms && (
         <section aria-label="Deleted auditoriums">
           <details className="rounded-panel border border-line-soft" data-deleted-rooms>
-            <summary className="cursor-pointer rounded-panel px-4 py-3 text-console-sm text-primary hover:bg-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [@media(pointer:coarse)]:min-h-11">
+            <summary className="cursor-pointer rounded-panel px-fit-4 py-3 text-console-sm text-primary hover:bg-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [@media(pointer:coarse)]:min-h-11">
               <h3 className="inline text-console-sm font-medium">Deleted auditoriums ({a.deleted.length})</h3>
               <span className="block text-console-meta text-muted-2">A deleted room keeps its identity and can be restored. Cues cannot be given it until then.</span>
             </summary>
@@ -185,7 +185,7 @@ export function AuditoriumsSection({ a }: { a: AuditoriumsApi }) {
                     const ask = a.restoreAsk?.id === r.id ? a.restoreAsk : null;
                     return (
                       <li key={r.id} className="border-b border-line-soft py-3 text-console-sm last:border-b-0" data-deleted-room={r.id}>
-                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-x-4">
+                        <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-x-4 sm:[&>*:first-child]:grow sm:[&>*:first-child]:basis-[min(12rem,100%)]">
                           <div className="flex min-w-0 flex-col gap-0.5">
                             <span className="[overflow-wrap:anywhere] text-muted">{r.name}</span>
                             <span className="text-console-meta text-muted-2">Deleted</span>
@@ -193,7 +193,7 @@ export function AuditoriumsSection({ a }: { a: AuditoriumsApi }) {
                           {canEdit && <div><Button type="button" size="sm" variant="secondary" onClick={() => void a.restore(r.id)} disabled={a.roomBusy(r.id)} aria-label={`Restore ${r.name}`}>Restore</Button></div>}
                         </div>
                         {ask && (
-                          <div role="alert" className="mt-3 flex flex-col gap-3 rounded-panel border border-status-orange/30 bg-card px-4 py-3" data-restore-ask>
+                          <div role="alert" className="mt-3 flex flex-col gap-3 rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3" data-restore-ask>
                             <p className="text-status-orange [overflow-wrap:anywhere]">Another active room is already called &ldquo;{r.name}&rdquo;. Restoring this one keeps the same room as before and leaves two rooms with that name. Nothing was restored yet.</p>
                             <div className="flex flex-wrap gap-2">
                               <Button size="sm" variant="secondary" onClick={() => void a.restore(r.id, true)} disabled={a.roomBusy(r.id)}>Restore anyway</Button>

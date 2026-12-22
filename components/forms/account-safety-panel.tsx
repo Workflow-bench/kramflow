@@ -49,7 +49,7 @@ export function AccountSafetyPanel({ d, workRisk = "none" }: { d: AccountSession
     if (localGuard.current) return; // a second click while the first is in flight does nothing
     localGuard.current = true; setLocalBusy(true); setLocalFailed(false);
     let ok = false;
-    try { ok = (await question.ask()) ? await lock({ asked: true }) : true; } catch { ok = false; } // true when the person kept editing: nothing was sent
+    try { const a = await question.ask(); ok = a.go ? await lock({ asked: true, discard: a.discard }) : true; } catch { ok = false; } // true when the person kept editing: nothing was sent
     localGuard.current = false; setLocalBusy(false);
     if (!ok) setLocalFailed(true);
   }
@@ -64,10 +64,10 @@ export function AccountSafetyPanel({ d, workRisk = "none" }: { d: AccountSession
       tone="danger"
       loading={d.phase === "sending"}
       confirmDisabled={d.again && !d.ack}
-      onConfirm={() => void (async () => { if (d.phase !== "confirm") return; if (!(await question.ask())) { d.cancelEverywhere(); return; } void d.confirmEverywhere(); })()}
+      onConfirm={() => void (async () => { if (d.phase !== "confirm") return; const a = await question.ask(); if (!a.go) { d.cancelEverywhere(); return; } void d.confirmEverywhere({ discard: a.discard }); })()}
       onCancel={d.cancelEverywhere}
     >
-      <ul className="flex list-disc flex-col gap-1 pl-5 text-console-sm text-muted" data-everywhere-effects>
+      <ul className="flex list-disc flex-col gap-1 pl-[min(1.25rem,6.25vw)] text-console-sm text-muted" data-everywhere-effects>
         <li className={WRAP}>Account: <span className="font-medium text-primary" data-everywhere-account>{identity?.email ?? known ?? "the account signed in here"}</span>. Only this account; nobody else&apos;s.</li>
         <li>{SIGN_OUT_EVERYWHERE_EFFECT}</li>
         <li>This browser is signed out as well and returns to the start page.</li>
@@ -75,7 +75,7 @@ export function AccountSafetyPanel({ d, workRisk = "none" }: { d: AccountSession
         <li>Closing this box before you confirm sends nothing. Once it is sent, closing the page does not cancel it.</li>
       </ul>
       {d.again && (
-        <div className="mt-3 flex flex-col gap-2 rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-primary" data-everywhere-again>
+        <div className="mt-3 flex flex-col gap-2 rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-primary" data-everywhere-again>
           <p>An earlier request has an unknown result. This is a <span className="font-medium">new</span> request: it doesn&apos;t repeat or settle the earlier one. It ends every session this account has when it runs, including any sign-in made since the earlier request.</p>
           <Checkbox checked={d.ack} onChange={(v) => d.setAck(v)} disabled={d.phase === "sending"} inputProps={{ "data-everywhere-ack": "" }} className="items-start" labelClassName="text-console-sm text-primary" label="I understand this is a new request that ends all sessions present when it runs." />
         </div>
@@ -87,7 +87,7 @@ export function AccountSafetyPanel({ d, workRisk = "none" }: { d: AccountSession
   if (d.load === "loading") return <div className="flex flex-col gap-4" data-account data-load="loading">{announce}<div data-read-loading><LoadingState title="Loading your sessions…" className="items-start px-0 py-3 text-left" /></div></div>;
   const actions = (
     <section aria-label="Sign-out actions" className="flex flex-col gap-3" data-account-actions>
-      {workRisk !== "none" && <p role="status" className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-status-orange" data-account-unsaved>{UNSAVED_NOTE[workRisk]}</p>}
+      {workRisk !== "none" && <p role="status" className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-status-orange" data-account-unsaved>{UNSAVED_NOTE[workRisk]}</p>}
       <div className="flex flex-col gap-1">
         <div><Button size="sm" variant="secondary" onClick={() => void signOutHere()} aria-busy={localBusy || undefined} data-signout-here>{localBusy ? "Signing out…" : "Sign out of this browser"}</Button></div>
         <p className="max-w-prose text-console-meta text-muted-2">{SIGN_OUT_HERE_NOTE}</p>
@@ -105,7 +105,7 @@ export function AccountSafetyPanel({ d, workRisk = "none" }: { d: AccountSession
         </div>
       )}
       {d.unresolved.map((u, i) => (
-        <div key={u.attemptId} role="alert" className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-primary" data-everywhere-unknown data-attempt={u.attemptId}>
+        <div key={u.attemptId} role="alert" className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-primary" data-everywhere-unknown data-attempt={u.attemptId}>
           <p className="font-semibold">The result of the sign-out-everywhere request sent at {new Date(u.startedAtMs).toLocaleTimeString()}{d.unresolved.length > 1 ? ` (request ${i + 1})` : ""} isn&apos;t known.</p>
           <p className={cn("mt-1 text-muted", WRAP)}>The answer didn&apos;t arrive or couldn&apos;t be read. It may or may not have been carried out, so don&apos;t assume your sessions are still signed in, and don&apos;t assume they ended.{u.late === "not-carried-out" ? " A late answer to this request has since said it wasn't carried out." : ""}{d.afterUnknown === "signed-out" ? " This browser is no longer signed in, which fits it having been carried out; this page can't confirm that your other sessions ended." : d.afterUnknown === "still-signed-in" ? " This browser session still works. That alone doesn't show whether your other sessions ended or stayed." : ""}</p>
           <div className="mt-2 flex flex-wrap gap-2">
@@ -142,7 +142,7 @@ export function AccountSafetyPanel({ d, workRisk = "none" }: { d: AccountSession
   return (
     <div className="flex flex-col gap-5 [&>*]:min-w-0" data-account data-load="ready" data-stale={d.stale ? "true" : "false"}>
       {announce}
-      <section aria-label="Your account" className="rounded-panel border border-line-soft bg-card px-4 py-3 text-console-sm" data-account-identity>
+      <section aria-label="Your account" className="rounded-panel border border-line-soft bg-card px-fit-4 py-3 text-console-sm" data-account-identity>
         <p className="text-console-meta text-muted-2">Signed in as</p>
         {identity ? <>
           {identity.name && <p className={cn("mt-0.5 font-medium text-primary", WRAP)} data-account-name>{identity.name}</p>}
@@ -151,7 +151,7 @@ export function AccountSafetyPanel({ d, workRisk = "none" }: { d: AccountSession
         <p className="mt-2 max-w-prose text-muted" data-account-scope>This is your sign-in account, across every event. It isn&apos;t about the people in this event: event owners can&apos;t see or end your sessions, and you can&apos;t see anyone else&apos;s here.</p>
       </section>
       {d.stale && (
-        <div role="status" className="flex flex-wrap items-center gap-2 rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-status-orange" data-account-stale>
+        <div role="status" className="flex flex-wrap items-center gap-2 rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-status-orange" data-account-stale>
           <span className={cn("min-w-0 flex-1", WRAP)}>{d.stale}</span>
           <Button size="sm" onClick={d.refresh} aria-busy={d.busy || undefined}>Try again</Button>
         </div>
@@ -166,7 +166,7 @@ export function AccountSafetyPanel({ d, workRisk = "none" }: { d: AccountSession
         {dir.available ? (
           <>
             <p className="max-w-prose text-console-meta text-muted-2" data-account-hint>One row per sign-in session. A session isn&apos;t a physical device: one browser can hold several. Browser and system names are what each browser reported about itself and can be wrong. Read at <span data-account-captured>{new Date(d.data.capturedAtMs).toLocaleTimeString()}</span>.</p>
-            {!dir.complete && <p role="status" className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-status-orange" data-account-partial>{partialNote(dir.entries.length, dir.total)}</p>}
+            {!dir.complete && <p role="status" className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-status-orange" data-account-partial>{partialNote(dir.entries.length, dir.total)}</p>}
             <ul className="flex flex-col" data-sessions>{dir.entries.map((e) => <Row key={e.sessionId} e={e} />)}</ul>
             {!dir.currentVerified && <p className="text-console-meta text-muted-2">This page couldn&apos;t tell which row is this browser.</p>}
           </>
@@ -180,7 +180,7 @@ export function AccountSafetyPanel({ d, workRisk = "none" }: { d: AccountSession
       </section>
       <section aria-label="Account safety" className="flex flex-col gap-1" data-account-guidance>
         <GroupHeading>If a device is lost or shared</GroupHeading>
-        <ul className="flex list-disc flex-col gap-1 pl-5 text-console-sm text-muted">
+        <ul className="flex list-disc flex-col gap-1 pl-[min(1.25rem,6.25vw)] text-console-sm text-muted">
           <li>Sign out everywhere, then sign in again only on devices you trust.</li>
           <li>Change your password with the <Link href="/reset" className="inline-flex min-h-8 items-center text-primary underline [@media(pointer:coarse)]:min-h-11">password reset page</Link>. Opening it sends nothing.</li>
           <li>Removing someone from an event is a different matter. It is done under Collaborators and affects that person&apos;s access to that event only.</li>

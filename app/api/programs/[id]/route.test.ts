@@ -164,3 +164,89 @@ describe("cancellation metadata stays consistent with status (KF-021)", () => {
     expect(f.row.status).toBe("draft");
   });
 });
+
+describe("C-001: a partial PATCH changes only the fields it sent", () => {
+  const full = { type: "item", duration: 7, status: "draft", audio_mics: true, audio_track: true, video_sidescreen: "slides", backdrop: true, video_ppt_needed: true, time_is_computed: true, remarks: "old remarks" };
+  it("a remarks-only save leaves type, duration, status, A/V flags and sidescreen exactly as stored", async () => {
+    seed(full);
+    const res = await call({ remarks: "new remarks", version: 5 });
+    expect(res.status).toBe(200);
+    expect(f.row).toMatchObject({ ...full, remarks: "new remarks", version: 6 });
+  });
+  it("a partial save cannot undo a cancellation: status 'cut' survives a title-only edit", async () => {
+    seed({ status: "cut" });
+    expect((await call({ name: "Renamed", version: 5 })).status).toBe(200);
+    expect(f.row).toMatchObject({ name: "Renamed", status: "cut" });
+  });
+  it("a field the client DID send is written, including a deliberate change to the old default", async () => {
+    seed(full);
+    expect((await call({ duration: 0, status: "confirmed", audioMics: false, version: 5 })).status).toBe(200);
+    expect(f.row).toMatchObject({ duration: 0, status: "confirmed", audio_mics: false, audio_track: true, video_sidescreen: "slides" });
+  });
+  it("the write carries only sent columns", async () => {
+    seed(full);
+    await call({ remarks: "x", version: 5 });
+    expect(Object.keys(f.writes[0] as Record<string, unknown>).filter((k) => k !== "version" && k !== "updated_at").sort()).toEqual(["remarks"]);
+  });
+});
+
+describe("C-001: omitted is not the same as an explicit null, false, 0 or empty string", () => {
+  const full = { type: "item", duration: 7, status: "draft", audio_mics: true, audio_track: true, backdrop: true, video_sidescreen: "slides", remarks: "old remarks", presenter: "Asha", description: "old description", time_is_computed: true };
+  // Each explicit value must reach the row exactly; each omitted field must stay as stored.
+  it.each([
+    ["false clears a flag", { audioMics: false }, { audio_mics: false }],
+    ["0 sets a zero duration", { duration: 0 }, { duration: 0 }],
+    ["null clears remarks", { remarks: null }, { remarks: null }],
+    ["null clears the presenter contact", { presenterContact: null }, { presenter_contact: null }],
+    ["null clears an optional text field", { description: null }, { description: null }],
+    ["a deliberate change back to the default status", { status: "confirmed" }, { status: "confirmed" }],
+  ])("%s", async (_n, sent, expected) => {
+    seed(full);
+    expect((await call({ ...sent, version: 5 })).status).toBe(200);
+    expect(f.row).toMatchObject(expected);
+    // everything not sent is untouched
+    const untouched = Object.fromEntries(Object.entries(full).filter(([k]) => !(k in expected)).filter(([k]) => !(k === "presenter_contact")));
+    expect(f.row).toMatchObject(untouched);
+  });
+  it("an empty string is not a way to clear a text field: the existing validation refuses it (400, nothing written); null is the explicit clear", async () => {
+    for (const field of ["remarks", "description", "presenterContact"]) {
+      seed(full);
+      const res = await call({ [field]: "", version: 5 });
+      expect(res.status, field).toBe(400);
+      expect(f.writes, field).toEqual([]);
+      expect(f.row).toMatchObject(full);
+    }
+  });
+  it("sending nothing but the version writes no field at all (and still bumps the version once)", async () => {
+    seed(full);
+    expect((await call({ version: 5 })).status).toBe(200);
+    expect(f.row).toMatchObject(full);
+  });
+  it("the omitted contact is left alone while another field changes (it is neither cleared nor re-sent)", async () => {
+    seed(full);
+    await call({ remarks: "x", version: 5 });
+    expect(f.row.presenter_contact ?? "original@example.test").toBeTruthy();
+    expect(f.writes[0]).not.toHaveProperty("presenter_contact");
+  });
+  it("validation still applies to what IS sent: a blank name, a negative duration, an unknown status or a non-boolean flag is refused and nothing is written", async () => {
+    for (const bad of [{ name: "   " }, { duration: -1 }, { duration: 1.5 }, { status: "maybe" }, { audioMics: "yes" }, { videoSidescreen: "hologram" }]) {
+      seed(full);
+      const res = await call({ ...bad, version: 5 });
+      expect(res.status, JSON.stringify(bad)).toBe(400);
+      expect(f.writes, JSON.stringify(bad)).toEqual([]);
+      expect(f.row).toMatchObject(full);
+    }
+  });
+  it("a missing version is still refused", async () => {
+    seed(full);
+    expect((await call({ remarks: "x" })).status).toBe(400);
+    expect(f.writes).toEqual([]);
+  });
+  it("the merge path judges only what was sent too: an omitted field is never reported as a conflict with another writer", async () => {
+    seed(full);
+    otherEdits({ duration: 30, audio_mics: false });
+    const res = await call({ remarks: "mine", version: 5, base: { ...BASE, remarks: "old remarks" } });
+    expect(await res.json()).toMatchObject({ ok: true, merged: true });
+    expect(f.row).toMatchObject({ remarks: "mine", duration: 30, audio_mics: false });
+  });
+});

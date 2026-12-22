@@ -65,6 +65,8 @@ import { AiAvailabilityNote } from "@/components/operator/ai-availability-note";
 import { EventShellHeader } from "@/components/operator/event-shell-header";
 import { ConfirmDialog, useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
+import { DELETE_SEND_DELAY_MS, attemptNotice, deleteNotice, recordDeleteAttempts, sendDeletes, settleDeleteAttempts } from "@/lib/cue-delete";
+import { createUndoWindow, type UndoWindow } from "@/lib/undo-window";
 import type { ProgramInput } from "@/lib/validation/program";
 import type { ParsedProgram } from "@/lib/parse-cuesheet";
 import { importedSessionChoices, type ImportDone, type ImportedSessionChoice } from "@/lib/cue-sheet-import-result";
@@ -599,11 +601,11 @@ export default function CueSheetPage() {
     else owner.close();
   }, [editorKey]);
   // Deletes are delayed, not immediate — the row disappears from view right
-  // away, but the actual DELETE only fires after this window, so "Undo" in
+  // away, but the actual DELETE only fires after the Undo window has closed (lib/cue-delete.ts), so "Undo" in
   // the toast can cancel it outright instead of needing to reconstruct a
   // deleted row. Keyed by a joined id string since bulk delete removes
   // several rows as one undoable action, not one timer per row.
-  const pendingDeleteTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const pendingDeletes = useRef(new Map<string, { win: UndoWindow; ids: string[]; rows: ProgramRow[]; sent: boolean }>());
 
   // Tracks which session's fetch is the most recently requested — if the
   // operator switches sessions again before an in-flight fetch resolves,
@@ -667,6 +669,11 @@ export default function CueSheetPage() {
         return "failed";
       }
       setRows(outcome.rows);
+      // Deletes attempted while an earlier copy of this page was unloading: report any that did not take effect (attempted is not confirmed).
+      try {
+        const note = attemptNotice(settleDeleteAttempts(window.sessionStorage, eventId, sessionId, new Set(outcome.rows.map((r) => r.id))));
+        if (note) toast.info(note);
+      } catch { /* storage unavailable */ }
       rowsSessionIdRef.current = sessionId;
       setRowsSessionId(sessionId);
       const at = Date.now();
@@ -855,6 +862,47 @@ export default function CueSheetPage() {
     return () => { live = false; };
   }, [eventId]);
 
+  // Sends the DELETEs for one undoable action, once, and judges the answers. A definite refusal puts the rows back and says so; an unknown outcome re-reads the
+  // list. The same function runs from the timer and from a reload (keepalive), and the entry is removed first so it can never run twice.
+  async function sendPendingDelete(key: string, keepalive: boolean) {
+    const entry = pendingDeletes.current.get(key);
+    if (!entry) return;
+    pendingDeletes.current.delete(key);
+    entry.win.cancel(); // a no-op when the window itself fired; stops it when a reload sends early
+    entry.sent = true;
+    const results = await sendDeletes(entry.ids, eventId, { keepalive });
+    if (keepalive) return; // the page is going away; there is nothing left to update
+    const notice = deleteNotice(results);
+    if (notice.restoreIds.length) {
+      const back = entry.rows.filter((r) => notice.restoreIds.includes(r.id));
+      setRows((prev) => (prev ? [...prev.filter((r) => !notice.restoreIds.includes(r.id)), ...back].sort((a, b) => a.sort_order - b.sort_order) : prev));
+    }
+    if (notice.reload && latestRequestedSessionId.current) void loadRows(latestRequestedSessionId.current);
+    if (notice.message) toast.error(notice.message);
+  }
+
+  // A reload or tab close inside the Undo window would otherwise silently cancel a deletion the screen reported. It is sent instead (the toast already said "deleted"),
+  // so the outcome is the same every time: the cue is deleted and can be restored from Deleted cues.
+  useEffect(() => {
+    const flush = () => {
+      const entries = [...pendingDeletes.current.entries()];
+      if (!entries.length) return;
+      // Record what is being ATTEMPTED before handing it to the browser. Delivery is not guaranteed and the answer is unreadable, so the next load settles this record against the server.
+      try {
+        const sid = latestRequestedSessionId.current ?? "";
+        const at = Date.now();
+        recordDeleteAttempts(window.sessionStorage, eventId, entries.flatMap(([, e]) => e.rows.map((r) => ({ id: r.id, name: r.name, sessionId: sid, at }))));
+      } catch { /* storage unavailable: the delete is still attempted, only the later notice is lost */ }
+      for (const [key] of entries) void sendPendingDelete(key, true);
+    };
+    // A page restored from the back/forward cache keeps its old screen. Its attempted deletes may not have been delivered, so read the list again and settle the record.
+    const restored = (e: PageTransitionEvent) => { if (e.persisted && latestRequestedSessionId.current) void loadRows(latestRequestedSessionId.current); };
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("pageshow", restored);
+    return () => { window.removeEventListener("pagehide", flush); window.removeEventListener("pageshow", restored); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventId]);
+
   function scheduleDelete(toRemove: ProgramRow[]) {
     const ids = toRemove.map((r) => r.id);
     const key = ids.join(",");
@@ -865,22 +913,24 @@ export default function CueSheetPage() {
       return next;
     });
 
-    const timer = setTimeout(async () => {
-      pendingDeleteTimers.current.delete(key);
-      await Promise.all(
-        ids.map((id) => fetch(`/api/programs/${id}?eventId=${encodeURIComponent(eventId)}`, { method: "DELETE" }))
-      );
-    }, 5000);
-    pendingDeleteTimers.current.set(key, timer);
+    // The page owns the Undo window, not the toast: closing, hiding, replacing or pausing the toast cannot shorten it. The DELETE goes out only when the window ends, 250 ms after
+    // the toast's own 6 s, so Undo can never show a row the server has already deleted. Hover or focus on the toast pauses both clocks by the same amount.
+    const win = createUndoWindow(DELETE_SEND_DELAY_MS, () => { void sendPendingDelete(key, false); });
+    const entry = { win, ids, rows: toRemove, sent: false };
+    pendingDeletes.current.set(key, entry);
 
     toast.success(ids.length === 1 ? "Cue deleted" : `${ids.length} cues deleted`, {
       label: "Undo",
+      onPause: () => win.pause(),
+      onResume: () => win.resume(),
       onClick: () => {
-        const pending = pendingDeleteTimers.current.get(key);
-        if (pending) {
-          clearTimeout(pending);
-          pendingDeleteTimers.current.delete(key);
+        if (entry.sent || pendingDeletes.current.get(key) !== entry) {
+          // Defensive: the request is already out, so Undo cannot cancel it. Say so rather than showing a row the server may no longer have.
+          toast.info("That delete was already sent. Restore it from Deleted cues.");
+          return;
         }
+        win.cancel();
+        pendingDeletes.current.delete(key);
         setRows((prev) => (prev ? [...prev, ...toRemove].sort((a, b) => a.sort_order - b.sort_order) : prev));
       },
     });

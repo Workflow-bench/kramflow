@@ -5,6 +5,7 @@ import { type Browser, type Page } from "playwright-core";
 import { expect } from "@playwright/test";
 import { afterAll, beforeAll, describe, it, vi } from "vitest";
 import { prepare, STUBS, type Prepared } from "../run-authority/build";
+import { splitOf } from "../legibility";
 
 vi.setConfig({ testTimeout: 90_000 });
 // Settings 08: Device control through the REAL Settings page, section switcher, workspace hook, shared mutation lifecycle and leave guard. The outside world (the state read with its epoch and capabilities, Arm fenced by the reviewed run/version/epoch,
@@ -475,6 +476,7 @@ describe("D06 layout, targets, keyboard and focus", () => {
         const p = await open({ armed: true, pairings: true, receipts: true }, { width: w, height: h });
         await p.evaluate((zz) => { document.documentElement.style.fontSize = zz === "200%" ? "32px" : ""; }, z); await p.waitForTimeout(150);
         await p.locator("[data-control-stages] summary").click(); await openPairing(p);
+        expect(await splitOf(p, ["acknowledgement", "acknowledgement,"]), "words kept whole").toEqual([]);
         expect(await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
         await expect(kill(p)).toBeVisible(); await expect(p.locator("[data-run-fallback]")).toBeVisible();
         await close(p);

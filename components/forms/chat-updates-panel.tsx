@@ -55,12 +55,12 @@ export function ChatUpdatesPanel({ d, eventName }: { d: ChatUpdatesApi; eventNam
     <div className="flex flex-col gap-4 [&>*]:min-w-0" data-updates data-load="ready" data-stale={d.stale ? "true" : "false"}>
       {announce}
       {d.conflict ? (
-        <div className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-primary" data-chat-unconfirmed>
+        <div className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-primary" data-chat-unconfirmed>
           <p className="flex flex-wrap items-center gap-2 font-medium"><Badge tone="orange" dot>Unconfirmed</Badge>Delivery status unconfirmed.</p>
           <p className={cn("mt-1 text-muted", WRAP)}>The latest answer contradicts what this page can use. It makes no claim here about delivery or email. The sample below was captured earlier and is only sample text.</p>
         </div>
       ) : (
-      <div className="rounded-panel border border-line-soft bg-card px-4 py-3 text-console-sm text-primary" data-sender-off>
+      <div className="rounded-panel border border-line-soft bg-card px-fit-4 py-3 text-console-sm text-primary" data-sender-off>
         <p className="flex flex-wrap items-center gap-2 font-medium"><Badge>Preview only</Badge>Preview only — no sender connected.</p>
         <p className="mt-1 text-muted">Preview only. Nothing here is queued, sent or stored, and there is nothing to turn on yet.</p>
         <ul className="mt-2 flex flex-col gap-1 text-console-meta text-muted" data-chat-availability>
@@ -72,7 +72,7 @@ export function ChatUpdatesPanel({ d, eventName }: { d: ChatUpdatesApi; eventNam
       </div>
       )}
       {d.stale && (
-        <div role="status" className="flex flex-wrap items-center gap-2 rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-status-orange" data-chat-stale>
+        <div role="status" className="flex flex-wrap items-center gap-2 rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-status-orange" data-chat-stale>
           <span className={cn("min-w-0 flex-1", WRAP)}>{d.stale}</span>
           <Button size="sm" onClick={d.refresh} aria-busy={d.busy || undefined}>Try again</Button>
         </div>
@@ -142,7 +142,7 @@ export function ChatUpdatesPanel({ d, eventName }: { d: ChatUpdatesApi; eventNam
       </section>
       <Disclosure data-chat-before title="What is needed before delivery can be enabled" description="Decisions and work for the owner, in a separate task. Nothing is asked for here.">
         <p className="text-console-meta text-muted-2">Nothing below is asked for or stored here. These are decisions and work for the owner, in a separate task.</p>
-        <ul className="mt-2 flex list-disc flex-col gap-1 pl-5">{BEFORE_DELIVERY.map((x) => <li key={x.id} className={cn("text-console-sm text-muted", WRAP)}><span className="font-medium text-primary">{x.label}.</span> {x.text}{x.proposed ? <> <em className="not-italic text-muted-2">({x.proposed})</em></> : null}</li>)}</ul>
+        <ul className="mt-2 flex list-disc flex-col gap-1 pl-[min(1.25rem,6.25vw)]">{BEFORE_DELIVERY.map((x) => <li key={x.id} className={cn("text-console-sm text-muted", WRAP)}><span className="font-medium text-primary">{x.label}.</span> {x.text}{x.proposed ? <> <em className="not-italic text-muted-2">({x.proposed})</em></> : null}</li>)}</ul>
       </Disclosure>
     </div>
   );

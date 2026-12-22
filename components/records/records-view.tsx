@@ -5,8 +5,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { MutationScope, MutationNotices, useAttempt, useCreateMutations, useMutations } from "@/components/cue-sheet/mutation-context";
-import { clearDrafts, draftEpoch, purgeDraftsFor, readDraft, writeDraft } from "@/lib/private-drafts";
-import { deliverable, enqueue, isQueueKind, markSending, onNoAnswer, onRefused, parseQueue, prune, recoverInterrupted, remove as removeEntry, stateWords, type QueueEntry } from "@/lib/queue/note-queue";
+import { clearDrafts, discardGeneration, draftEpoch, purgeDraftsFor, readDraft, writeDraft } from "@/lib/private-drafts";
+import { deliverable, docToStorage, emptyDoc, enqueue, isQueueKind, markSending, mergeDocs, onNoAnswer, onRefused, parseDoc, prune, recoverInterrupted, remove as removeEntry, stateWords, type QueueDoc, type QueueEntry } from "@/lib/queue/note-queue";
+import { heldLockNames, locksAvailable, sendLockName, withSendLock } from "@/lib/queue/send-lock";
+import { adoptDoc, mutateDoc, queueLockName, type DocIO } from "@/lib/queue/shared-store";
 import { getSessionUserId } from "@/lib/auth/session-identity";
 import { quiet, type Alert } from "@/lib/insight/alerts";
 import { isRefusal, useSessionIdentity } from "@/lib/readiness-cache";
@@ -87,9 +89,9 @@ const summary = (kind: Kind, data: Record<string, unknown>) => {
  */
 export function RecordsView(props: { eventId: string; initialKind?: string | null; target?: { kind: string; id: string } | null }) {
   const identity = useSessionIdentity();
-  useEffect(() => { purgeDraftsFor(typeof identity === "string" ? identity : null); }, [identity]); // legacy event-only drafts are removed, never assigned to whoever is here now
-  if (identity === undefined) return <main className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6" data-records><p role="status" className="text-console-sm text-muted">Checking who is signed in…</p></main>;
-  if (identity === null) return <main className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6" data-records><p role="alert" className="text-console-sm text-muted">Sign in to see coordination records. Nothing is shown or kept on this device while nobody is signed in.</p></main>;
+  useEffect(() => { if (identity !== undefined) purgeDraftsFor(identity); }, [identity]); // legacy event-only drafts and other accounts' drafts are removed once the browser KNOWS who is here. While it is still finding out (identity undefined), nothing is removed: a purge "for nobody" removes everyone's work (KF-03).
+  if (identity === undefined) return <main className="mx-auto w-full max-w-5xl px-fit-4 py-6 sm:px-6" data-records><p role="status" className="text-console-sm text-muted">Checking who is signed in…</p></main>;
+  if (identity === null) return <main className="mx-auto w-full max-w-5xl px-fit-4 py-6 sm:px-6" data-records><p role="alert" className="text-console-sm text-muted">Sign in to see coordination records. Nothing is shown or kept on this device while nobody is signed in.</p></main>;
   return <RecordsInner key={`${identity}:${props.eventId}`} identity={identity} {...props} />;
 }
 
@@ -132,24 +134,52 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
   // Durable queue for notes only (KF-202/264): see lib/queue/note-queue.ts. Kept per identity/event on this device, purged with the drafts.
   const [queue, setQueue] = useState<QueueEntry[]>([]);
   const queueRef = useRef<QueueEntry[]>([]);
+  const docRef = useRef<QueueDoc>(emptyDoc()); // what this tab holds of the shared queue document: the entries to show, and the ids that were sent or discarded and must never come back
+  const inflight = useRef(new Set<string>()); // notes this document is sending right now
   const trusted = load.s === "ready" && load.viewer.userId === identity; // the server has just shown THIS person may read THIS kind (an answer for another kind never counts)
   const canCreate = trusted && load.s === "ready" && load.viewer.writable.includes(kind); // C05: reading a kind is not the same as being allowed to write it
   // R1 F1: everything that touches durable storage or the queue is bound to the identity, event and draft epoch this view was mounted for, and is re-checked AFTER every await. A late answer
   // for a send made by a previous account (or after access was refused, or after this view went away) writes nothing, files nothing under whoever is signed in now, and drains nothing.
-  const guard = useRef({ alive: true, epoch: draftEpoch(), trusted: false });
+  const guard = useRef({ alive: true, epoch: draftEpoch(), trusted: false, gen: discardGeneration(identity) }); // gen: this account's work was discarded on purpose (KF-17) when it changes; this view then never writes again
   useEffect(() => { guard.current.trusted = access; }, [access]); // ownership of the queue and drafts follows the person's access to the event, not the transient load of one kind
   useEffect(() => { const g = guard.current; g.alive = true; return () => { g.alive = false; }; }, []);
-  const owns = () => guard.current.alive && guard.current.trusted && getSessionUserId() === identity && draftEpoch() === guard.current.epoch;
+  const owns = () => guard.current.alive && guard.current.trusted && getSessionUserId() === identity && draftEpoch() === guard.current.epoch && discardGeneration(identity) === guard.current.gen;
   const putDraft = (k: string, data: Record<string, unknown>) => owns() && writeDraft(eventId, k, data, true, identity);
-  const persistQueue = (list: QueueEntry[]) => putDraft("queue", list.length ? { entries: list } : {});
-  /** R2: write FIRST, change memory and screen only if the write really landed (and read back). Returns false, changing nothing, when storage is denied, full, unavailable or the view no longer owns it. */
-  const commitQueue = (list: QueueEntry[]): boolean => { if (!owns() || !persistQueue(list)) return false; queueRef.current = list; setQueue(list); return true; };
-  /** After an answer: the screen and memory always say what happened. If the disk could not be updated, the disk still holds the safe earlier state (an attempted note was written as "sending" BEFORE transport, so a reload shows it as unknown) and the person is told. */
-  const saveQueue = (list: QueueEntry[]): boolean => {
+  const readDoc = (): QueueDoc => parseDoc(readDraft(eventId, "queue", true));
+  const writeDoc = (d: QueueDoc): boolean => putDraft("queue", docToStorage(d));
+  const io: DocIO = { read: readDoc, write: writeDoc };
+  const qlock = queueLockName(identity, eventId);
+  /** The freshest queue to READ: what storage holds now (another tab may have changed it) merged with what this tab holds. Reads only; every change goes through commitQueue / saveQueue. */
+  const freshDoc = (): QueueDoc => mergeDocs(docRef.current, readDoc());
+  /** What this tab shows only ever grows in knowledge: it is always merged with what it already held, never replaced by an older copy. */
+  const showDoc = (d: QueueDoc) => { const m = mergeDocs(docRef.current, d); docRef.current = m; queueRef.current = m.entries; setQueue(m.entries); };
+  const resetDoc = () => { docRef.current = emptyDoc(); queueRef.current = []; setQueue([]); };
+  /**
+   * R2: write FIRST, change memory and screen only if the write really landed (and read back). The change is applied to the freshest queue INSIDE the lock all tabs share, so no two tabs'
+   * read-merge-write cycles overlap. Returns false, changing nothing on screen, when storage is denied, full, unavailable or the view no longer owns it.
+   */
+  const commitQueue = async (change: (list: QueueEntry[]) => QueueEntry[]): Promise<boolean> => {
     if (!owns()) return false;
-    queueRef.current = list; setQueue(list);
-    if (!persistQueue(list)) setNote({ ok: false, text: "The latest status of a note couldn't be kept on this device (storage is unavailable or full). After a reload it may show an older status. Nothing is resent on its own." });
+    const r = await mutateDoc(qlock, io, () => docRef.current, change, nowMs);
+    if (!r.ok || !owns()) return false;
+    showDoc(r.doc);
     return true;
+  };
+  /** After an answer: the screen and memory always say what happened. If the disk could not be updated, the disk still holds the safe earlier state (an attempted note was written as "sending" BEFORE transport, so a reload shows it as unknown) and the person is told. */
+  const saveQueue = async (change: (list: QueueEntry[]) => QueueEntry[]): Promise<boolean> => {
+    if (!owns()) return false;
+    const r = await mutateDoc(qlock, io, () => docRef.current, change, nowMs);
+    if (!owns()) return false;
+    showDoc(r.doc);
+    if (!r.ok) setNote({ ok: false, text: "The latest status of a note couldn't be kept on this device (storage is unavailable or full). After a reload it may show an older status. Nothing is resent on its own." });
+    return true;
+  };
+  /** Add one note to the queue, inside the lock. Says why not when it cannot: the queue is full, the note is not eligible or too large, or storage refused it. */
+  const enqueueNote = async (args: Parameters<typeof enqueue>[1]): Promise<{ ok: true } | { ok: false; reason: "full" | "not_eligible" | "too_large" | "bad_id" | "storage" }> => {
+    const refused: { reason: "full" | "not_eligible" | "too_large" | "bad_id" | null } = { reason: null };
+    const done = await commitQueue((l) => { const r = enqueue(l, args); if (!r.ok) { refused.reason = r.reason; return l; } return r.list; });
+    if (refused.reason) return { ok: false, reason: refused.reason };
+    return done ? { ok: true } : { ok: false, reason: "storage" };
   };
   const STORAGE_FAIL = "Couldn't keep this note on this device first (storage is unavailable, denied or full), so it was NOT sent. Your text is still here. Free some space or allow storage for this site, then try again.";
   const refreshRef = useRef<() => void>(() => {});
@@ -209,12 +239,58 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
     }
   }
   useEffect(() => {
-    if (!access) { queueRef.current = []; setQueue([]); return; } // eslint-disable-line react-hooks/set-state-in-effect
-    const { list } = prune(parseQueue(readDraft(eventId, "queue", true)), nowMs());
-    const recovered = recoverInterrupted(list); // anything that was mid-send when the page went away may have been saved: UNKNOWN, never never-sent
-    queueRef.current = recovered; setQueue(recovered);
-    if (recovered.some((x, i) => x !== list[i])) writeDraft(eventId, "queue", { entries: recovered }, true, identity);
-  }, [access, eventId, identity]);
+    if (!access) { resetDoc(); return; } // eslint-disable-line react-hooks/set-state-in-effect
+    const stored = readDoc();
+    showDoc({ ...stored, entries: prune(stored.entries, nowMs()).list });
+    // Anything marked "sending" by a document that is gone (a reload, a closed tab, a crash) may or may not have been saved: UNKNOWN, never never-sent, never resent on its own. One a live tab is
+    // still sending (its lock is held) is left alone. Where locks cannot be read, nothing is known of other tabs, so every one this document is not itself sending becomes unknown.
+    let live = true;
+    void (async () => {
+      const held = await heldLockNames();
+      if (!live || !owns()) return;
+      const dead = (e: QueueEntry) => !inflight.current.has(e.id) && (held === null || !held.has(sendLockName(identity, eventId, e.id)));
+      if (freshDoc().entries.some((e) => e.state === "sending" && dead(e))) await commitQueue((l) => recoverInterrupted(l, dead));
+    })();
+    return () => { live = false; };
+  }, [access, eventId, identity]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A note another tab marked "sending" is watched: when that tab goes away (closed, crashed, reloaded) its lock is released, and the note then becomes UNKNOWN, because the request it had already sent
+  // may have been saved. It is never made sendable again by this. The wait for the lock is the watch; a note this document is sending itself is never watched.
+  const watching = useRef(new Set<string>());
+  useEffect(() => {
+    if (!access || !locksAvailable()) return;
+    for (const e of queue) {
+      if (e.state !== "sending" || inflight.current.has(e.id) || watching.current.has(e.id)) continue;
+      const id = e.id;
+      watching.current.add(id);
+      navigator.locks.request(sendLockName(identity, eventId, id), async () => {
+        try {
+          if (guard.current.alive && owns() && !inflight.current.has(id) && freshDoc().entries.find((x) => x.id === id)?.state === "sending") return commitQueue((l) => recoverInterrupted(l, (x) => x.id === id)).then(() => undefined);
+        } finally { watching.current.delete(id); }
+      }).catch(() => { watching.current.delete(id); });
+    }
+  }, [queue, access, identity, eventId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Another tab changed the queue (a note added, sent or discarded): take its changes in without losing this tab's, and put back anything a racing write dropped. If the whole value was removed
+  // (another tab signed out or switched account), this tab drops its copy too and writes nothing back.
+  useEffect(() => {
+    if (!access) return;
+    const key = `kramflow-draft:records:${identity}:${eventId}:queue`;
+    const adopt = async (removed: boolean) => {
+      if (!owns()) return;
+      if (removed) { resetDoc(); return; }
+      const r = await adoptDoc(qlock, io, () => docRef.current);
+      if (r.changed && owns()) showDoc(r.doc);
+    };
+    const genKey = `kramflow-discard-gen:${identity}`;
+    // Another tab discarded this account's local work while signing out: drop what this tab holds and write nothing back (`owns()` is false from now on).
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === genKey) { resetDoc(); setFormState({ dk: "", data: NO_FORM }); setRestored(false); return; }
+      if (ev.key === key) void adopt(ev.newValue === null);
+    };
+    const onShow = () => { if (document.visibilityState === "visible") void adopt(false); };
+    window.addEventListener("storage", onStorage);
+    document.addEventListener("visibilitychange", onShow);
+    return () => { window.removeEventListener("storage", onStorage); document.removeEventListener("visibilitychange", onShow); };
+  }, [access, eventId, identity]); // eslint-disable-line react-hooks/exhaustive-deps
   const edit = (next: (p: Record<string, unknown>) => Record<string, unknown>) => setForm((p) => { const n = next(p); revs.current[dk] = (revs.current[dk] ?? 0) + 1; putDraft(dk, n); return n; });
   const shown = (rs: OpsRecord[]) => (activeTarget ? rs.filter((r) => r.data.targetKind === activeTarget.kind && r.data.targetId === activeTarget.id) : rs);
   const spec = KINDS[kind];
@@ -227,7 +303,7 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
       if (!owns()) return; // a confirmation that arrives after the account/event changed belongs to nobody here
       const ctx = a ? sent.current[a.key] : undefined;
       const qid = a?.key.startsWith("queue:") ? a.key.slice(6) : a ? frozen.current[a.key]?.id : undefined;
-      if (qid && queueRef.current.some((x) => x.id === qid)) saveQueue(removeEntry(queueRef.current, qid));
+      if (qid && freshDoc().entries.some((x) => x.id === qid)) void saveQueue((l) => removeEntry(l, qid));
       const untouched = !!ctx && (revs.current[ctx.dk] ?? 0) === ctx.rev;
       setLateNote(`${a ? `${a.label}: the server confirmed it.` : "A change you made earlier was confirmed by the server."}${ctx && !untouched ? " What you typed since was kept." : ""}`);
       // Clear the form only if, at the moment this update applies, the form still belongs to the draft that was confirmed. Checking a ref
@@ -244,6 +320,8 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
   async function submitCreate() {
     if (submittingKeys.current.has(createKey) || !canCreate) return;
     submittingKeys.current.add(createKey);
+    const hold: { release: (() => void) | null } = { release: null }; // the note's lock, held for the whole first send, so no tab (this one included) takes a note that is on its way for one that was abandoned
+    let sendingId: string | null = null;
     const sentDk = dk;
     const data = payloadFor(kind, form, activeTarget); // list fields become arrays here, once; what is sent (and kept) is exactly this
     try {
@@ -255,9 +333,9 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
       const label = `Add ${spec.label.toLowerCase()}`;
       // Offline, and this is a note: keep it on this device with its id, in order, and say plainly that it has NOT been sent. Nothing live is ever queued.
       if (isQueueKind(kind) && typeof navigator !== "undefined" && navigator.onLine === false) {
-        const q = enqueue(queueRef.current, { id: f.id, kind, data, now: Date.now() });
-        if (!q.ok) { setNote({ ok: false, text: q.reason === "full" ? "Too many notes are waiting on this device. Send or discard some first. Your text is still here." : "That note can't be kept for later. Nothing was sent and nothing was kept on this device. Your text is still here." }); return; }
-        if (!commitQueue(q.list)) { setNote({ ok: false, text: "Couldn't keep this note on this device (storage is unavailable, denied or full). It was NOT saved and NOT sent. Your text is still here." }); return; }
+        const q = await enqueueNote({ id: f.id, kind, data, now: Date.now() });
+        if (!q.ok && q.reason !== "storage") { setNote({ ok: false, text: q.reason === "full" ? "Too many notes are waiting on this device. Send or discard some first. Your text is still here." : "That note can't be kept for later. Nothing was sent and nothing was kept on this device. Your text is still here." }); return; }
+        if (!q.ok) { setNote({ ok: false, text: "Couldn't keep this note on this device (storage is unavailable, denied or full). It was NOT saved and NOT sent. Your text is still here." }); return; }
         if ((revs.current[dk] ?? 0) === sent.current[createKey].rev) { setFormState((cur) => (cur.dk === sentDk ? { dk: sentDk, data: {} } : cur)); putDraft(sentDk, {}); }
         setNote({ ok: true, text: "You are offline. The note is saved on this device and has NOT been sent. It will be sent when you are back online." });
         return;
@@ -265,9 +343,14 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
       // A note is written to the durable queue as "sending" BEFORE it leaves the device, so a reload while it is in flight shows it as unknown, never as never-sent.
       // If that write cannot be made (storage denied, unavailable or full; queue full; text too large to keep) NOTHING is sent: the text stays in the form with a plain message.
       if (isQueueKind(kind)) {
-        const q = enqueue(queueRef.current, { id: f.id, kind, data, now: Date.now(), state: "sending" });
-        if (!q.ok) { setNote({ ok: false, text: q.reason === "full" ? "Too many notes are waiting on this device, so this one was NOT sent. Send or discard some first. Your text is still here." : "This note is too large to keep safely on this device before sending (limit 4000 characters), so it was NOT sent. Shorten it. Your text is still here." }); return; }
-        if (!commitQueue(q.list)) { setNote({ ok: false, text: STORAGE_FAIL }); return; }
+        sendingId = f.id; inflight.current.add(f.id);
+        if (locksAvailable()) {
+          const done = new Promise<void>((resolve) => { hold.release = resolve; });
+          await new Promise<void>((acquired) => { void navigator.locks.request(sendLockName(identity, eventId, f.id), () => { acquired(); return done; }); });
+        }
+        const q = await enqueueNote({ id: f.id, kind, data, now: Date.now(), state: "sending" });
+        if (!q.ok && q.reason !== "storage") { setNote({ ok: false, text: q.reason === "full" ? "Too many notes are waiting on this device, so this one was NOT sent. Send or discard some first. Your text is still here." : "This note is too large to keep safely on this device before sending (limit 4000 characters), so it was NOT sent. Shorten it. Your text is still here." }); return; }
+        if (!q.ok) { setNote({ ok: false, text: STORAGE_FAIL }); return; }
       }
       const res = await mutations.run({
         key: createKey, label, url: base, method: "POST", body: f.body, okMessage: `${spec.label} added.`, replayable: true,
@@ -284,58 +367,86 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
       if (!owns()) return; // the account or event changed (or access was refused) while this was in flight: nothing from this answer is written, shown or filed under anyone else
       // The form, errors and status belong to the kind this attempt was sent for; if the person is now elsewhere, the answer is said in its own line instead.
       const here = dkRef.current === sentDk;
-      const inQueue = queueRef.current.some((x) => x.id === f.id);
+      const inQueue = freshDoc().entries.some((x) => x.id === f.id);
       if (isQueueKind(kind)) {
-        if (res.kind === "unknown") { if (inQueue) saveQueue(onNoAnswer(queueRef.current, f.id)); else { const q = enqueue(queueRef.current, { id: f.id, kind, data: (f.body as { data: Record<string, unknown> }).data, now: Date.now(), state: "unknown" }); if (q.ok) saveQueue(q.list); } } // survive a reload: a person decides what to do about it
-        else if (inQueue && (res.kind === "refused" || res.kind === "blocked" || res.kind === "ok")) saveQueue(removeEntry(queueRef.current, f.id)); // refused/blocked: it was not applied and the text is still in the form; ok: it is saved
+        if (res.kind === "unknown") { if (inQueue) await saveQueue((l) => onNoAnswer(l, f.id)); else await saveQueue((l) => { const q = enqueue(l, { id: f.id, kind, data: (f.body as { data: Record<string, unknown> }).data, now: Date.now(), state: "unknown" }); return q.ok ? q.list : l; }); } // survive a reload: a person decides what to do about it
+        else if (inQueue && (res.kind === "refused" || res.kind === "blocked" || res.kind === "ok")) await saveQueue((l) => removeEntry(l, f.id)); // refused/blocked: it was not applied and the text is still in the form; ok: it is saved
       }
       if (res.kind === "ok") refreshRef.current(); // the CURRENT kind is refreshed, whichever kind this send was for. Clearing the draft is done once, by the confirmation handler, bound to this attempt
       else if (res.kind === "refused") { if (here) { setErrors(res.errors ?? {}); setNote({ ok: false, text: res.message }); } else setLateNote(`${label}: ${res.message}`); }
       else if (res.kind === "blocked") { if (here) setNote({ ok: false, text: res.message }); }
       // unknown: the waiting notice above says it (once); a second red line would only repeat it
-    } finally { submittingKeys.current.delete(createKey); }
+    } finally { if (sendingId) inflight.current.delete(sendingId); hold.release?.(); submittingKeys.current.delete(createKey); }
   }
 
   /**
    * Send one queued note (exact id and text). A never-tried entry ("queued") is written as "sending" first, then goes out; an entry with no known outcome ("unknown") is sent again only when a
    * person chooses, and a refusal or silence from that RESEND leaves the original unknown entry exactly as it was (only the resend's own result is added).
+   * Across tabs: the note's lock is taken first, so only one tab dispatches it; a tab that finds it taken sends nothing. With no lock support nothing is sent by itself (`deliberate` is false).
    */
-  async function deliver(entry: QueueEntry): Promise<boolean> {
+  async function deliver(entry: QueueEntry, deliberate = true): Promise<boolean> {
     if (!owns()) return false;
-    const e = queueRef.current.find((x) => x.id === entry.id);
-    if (!e || e.data === null || (e.state !== "queued" && e.state !== "unknown")) return true;
-    if (e.state === "queued" && !commitQueue(markSending(queueRef.current, e.id))) { // attempted-status must be durable BEFORE any transport; if it cannot be, nothing is sent and the entry stays honestly "queued"
-      if (owns()) setNote({ ok: false, text: STORAGE_FAIL.replace("Your text is still here.", "The note is still waiting on this device.") });
-      return false;
+    if (!locksAvailable()) {
+      if (!deliberate) { setNote({ ok: false, text: "This browser can't tell whether another tab is already sending a waiting note, so nothing is sent on its own. The notes are kept on this device. Use Send now on the one you want sent." }); return false; }
+      return dispatch(entry);
     }
-    const res = await mutations.run({
-      key: `queue:${e.id}`, label: `Send the waiting ${KINDS[e.kind].label.toLowerCase()}`, url: base, method: "POST", body: { kind: e.kind, data: e.data, id: e.id }, okMessage: "Sent.", replayable: true,
-      confirms: (j) => !!j && (j as { ok?: unknown }).ok === true && (j as { record?: { id?: unknown } }).record?.id === e.id,
-      check: async () => { const r = await fetch(`${base}?kind=${e.kind}`, { cache: "no-store" }); const d = await r.json(); if (!r.ok || !d.ok) throw new Error("unreadable"); return (d.records as OpsRecord[]).some((x) => x.id === e.id) ? "The server lists this note now." : "This note is not in the list the server shows right now. That does not prove it was never saved."; },
-      stopWarning: "If you discard it and write it again, the note may be saved twice.",
-    });
+    const r = await withSendLock(sendLockName(identity, eventId, entry.id), () => dispatch(entry));
+    if (!r.ran) { if (owns()) { const a = await adoptDoc(qlock, io, () => docRef.current); if (a.changed && owns()) showDoc(a.doc); } return true; } // another tab is sending this note: it is not sent twice from here
+    return r.value;
+  }
+  async function dispatch(entry: QueueEntry): Promise<boolean> {
+    if (!owns()) return false;
+    const e = freshDoc().entries.find((x) => x.id === entry.id); // the freshest copy: another tab may already have sent, discarded or recovered it
+    if (!e || e.data === null || (e.state !== "queued" && e.state !== "unknown")) return true;
+    if (e.state === "queued") {
+      // The claim is made INSIDE the queue lock, against the freshest document: if another tab sent, discarded or already claimed this note, nothing is changed and nothing is sent from here.
+      const claim = { won: false };
+      const wrote = await commitQueue((l) => { if (l.find((x) => x.id === e.id)?.state !== "queued") return l; claim.won = true; return markSending(l, e.id); });
+      if (!wrote) { // attempted-status must be durable BEFORE any transport; if it cannot be, nothing is sent and the entry stays honestly "queued"
+        if (owns()) setNote({ ok: false, text: STORAGE_FAIL.replace("Your text is still here.", "The note is still waiting on this device.") });
+        return false;
+      }
+      if (!claim.won) return true; // not ours: another tab has it
+    }
+    inflight.current.add(e.id);
+    let res: Awaited<ReturnType<typeof mutations.run>>;
+    try {
+      res = await mutations.run({
+        key: `queue:${e.id}`, label: `Send the waiting ${KINDS[e.kind].label.toLowerCase()}`, url: base, method: "POST", body: { kind: e.kind, data: e.data, id: e.id }, okMessage: "Sent.", replayable: true,
+        confirms: (j) => !!j && (j as { ok?: unknown }).ok === true && (j as { record?: { id?: unknown } }).record?.id === e.id,
+        check: async () => { const r = await fetch(`${base}?kind=${e.kind}`, { cache: "no-store" }); const d = await r.json(); if (!r.ok || !d.ok) throw new Error("unreadable"); return (d.records as OpsRecord[]).some((x) => x.id === e.id) ? "The server lists this note now." : "This note is not in the list the server shows right now. That does not prove it was never saved."; },
+        stopWarning: "If you discard it and write it again, the note may be saved twice.",
+      });
+    } finally { inflight.current.delete(e.id); }
     if (!owns()) return false; // late answer after an account/event change: nothing is written
-    if (res.kind === "ok") { saveQueue(removeEntry(queueRef.current, e.id)); refreshRef.current(); }
-    else if (res.kind === "refused") saveQueue(onRefused(queueRef.current, e.id, res.code, res.message));
-    else saveQueue(onNoAnswer(queueRef.current, e.id)); // unknown, or blocked because an earlier attempt of this same note in this session has no answer: either way the outcome is not known
+    if (res.kind === "ok") { await saveQueue((l) => removeEntry(l, e.id)); refreshRef.current(); }
+    else if (res.kind === "refused") await saveQueue((l) => onRefused(l, e.id, res.code, res.message));
+    else await saveQueue((l) => onNoAnswer(l, e.id)); // unknown, or blocked because an earlier attempt of this same note in this session has no answer: either way the outcome is not known
     return true;
   }
   const delivering = useRef(false);
-  const sendWaiting = async () => { if (delivering.current) return; delivering.current = true; try { for (const e of deliverable(queueRef.current)) { if (!owns() || !(await deliver(e))) break; } } finally { delivering.current = false; } };
+  const sendWaiting = async () => { if (delivering.current) return; delivering.current = true; try { for (const e of deliverable(freshDoc().entries)) { if (!owns() || !(await deliver(e, false))) break; } } finally { delivering.current = false; } };
   const sendWaitingRef = useRef(sendWaiting);
   useEffect(() => { sendWaitingRef.current = sendWaiting; });
   useEffect(() => {
     // Chrome can fire "online" while navigator.onLine is still false (seen during a reload under network emulation). Starting a send
     // then marks the note "sending", the request fails without leaving the device, and the note turns into "may or may not have been
     // saved". Only an online event the browser itself confirms starts a send.
-    const on = () => { if (navigator.onLine) void sendWaitingRef.current(); };
-    window.addEventListener("online", on);
-    return () => window.removeEventListener("online", on);
+    // A document that is unloading (reload, navigation) must not start a send either: it would never receive the answer, and the
+    // note would come back as "may or may not have been saved". Chrome can report "online" between beforeunload and pagehide.
+    // If the person cancels the unload, their next touch or key press lifts the hold; "Send now" never waits for it.
+    let leaving = false;
+    const hold = () => { leaving = true; };
+    const release = () => { leaving = false; };
+    const on = () => { if (navigator.onLine && !leaving) void sendWaitingRef.current(); };
+    const events = [["online", on], ["beforeunload", hold], ["pagehide", hold], ["pageshow", release], ["pointerdown", release], ["keydown", release]] as const;
+    for (const [name, listener] of events) window.addEventListener(name, listener);
+    return () => { for (const [name, listener] of events) window.removeEventListener(name, listener); };
   }, []);
 
   return (
     <MutationScope value={mutations}>
-    <main className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6" data-records>
+    <main className="mx-auto w-full max-w-5xl px-fit-4 py-6 sm:px-6" data-records>
       <h1 className="text-console-title text-primary">Coordination</h1>
       {activeTarget && <p className={`mt-1 text-console-sm text-accent ${WRAP}`} data-target>Showing what is tied to this {activeTarget.kind}: <span data-target-id>{activeTarget.id}</span>. <a className="underline" href={`/e/${eventId}/records`}>Show everything</a></p>}
       <p className="mt-1 text-console-sm text-muted">Small records around the plan. They never change the plan, the timing or what is on air.</p>
@@ -349,7 +460,7 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
       {family === "collaboration" && <QuietHours eventId={eventId} />}
       {kinds.length > 1 && (
         <div role="group" aria-label="Kind" className="mt-3 flex flex-wrap gap-2">
-          {kinds.map((k) => <button key={k} type="button" aria-pressed={kind === k} onClick={() => { setKind(k); setErrors({}); setNote(null); }} className={`min-h-9 [@media(pointer:coarse)]:min-h-11 px-3 text-console-sm cursor-pointer rounded-control ${kind === k ? "bg-raised text-primary" : "text-muted hover:text-primary"}`}>{KINDS[k].label}</button>)}
+          {kinds.map((k) => <button key={k} type="button" aria-pressed={kind === k} onClick={() => { setKind(k); setErrors({}); setNote(null); }} className={`min-h-9 [@media(pointer:coarse)]:min-h-11 min-w-0 max-w-full [overflow-wrap:anywhere] px-3 text-console-sm cursor-pointer rounded-control ${kind === k ? "bg-raised text-primary" : "text-muted hover:text-primary"}`}>{KINDS[k].label}</button>)}
         </div>
       )}
 
@@ -384,8 +495,8 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
                   {e.state === "queued" && <Button size="sm" variant="secondary" className={WRAP_BTN} onClick={() => void deliver(e)}>Send now</Button>}
                   {e.state === "unknown" && <Button size="sm" variant="secondary" className={WRAP_BTN} onClick={() => void deliver(e)}>Send the same request again</Button>}
                   {discarding === e.id
-                    ? <><span className={`text-console-meta text-status-orange ${WRAP}`} role="alert">It may already be saved. If you discard it and write it again, the note may exist twice.</span><Button size="sm" variant="danger" className={WRAP_BTN} onClick={() => { setDiscarding(null); if (!commitQueue(removeEntry(queueRef.current, e.id))) setNote({ ok: false, text: "Couldn't remove it from this device (storage is unavailable). It is still listed." }); }}>Discard anyway</Button><Button size="sm" variant="ghost" className={WRAP_BTN} onClick={() => setDiscarding(null)}>Keep it</Button></>
-                    : <Button size="sm" variant="ghost" className={WRAP_BTN} onClick={() => (e.state === "unknown" || e.state === "sending" ? setDiscarding(e.id) : !commitQueue(removeEntry(queueRef.current, e.id)) && setNote({ ok: false, text: "Couldn't remove it from this device (storage is unavailable). It is still listed." }))}>Discard</Button>}
+                    ? <><span className={`text-console-meta text-status-orange ${WRAP}`} role="alert">It may already be saved. If you discard it and write it again, the note may exist twice.</span><Button size="sm" variant="danger" className={WRAP_BTN} onClick={() => { setDiscarding(null); void commitQueue((l) => removeEntry(l, e.id)).then((ok) => { if (!ok) setNote({ ok: false, text: "Couldn't remove it from this device (storage is unavailable). It is still listed." }); }); }}>Discard anyway</Button><Button size="sm" variant="ghost" className={WRAP_BTN} onClick={() => setDiscarding(null)}>Keep it</Button></>
+                    : <Button size="sm" variant="ghost" className={WRAP_BTN} onClick={() => { if (e.state === "unknown" || e.state === "sending") setDiscarding(e.id); else void commitQueue((l) => removeEntry(l, e.id)).then((ok) => { if (!ok) setNote({ ok: false, text: "Couldn't remove it from this device (storage is unavailable). It is still listed." }); }); }}>Discard</Button>}
                 </span>
               </li>
             ))}

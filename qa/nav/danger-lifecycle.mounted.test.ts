@@ -235,7 +235,7 @@ describe("the real sign-out question with an unresolved Danger request", () => {
     seen.set(p, calls); return p;
   };
   const menuSignOut = async (p: Page) => { const b = p.getByRole("button", { name: /^Sign out$/ }); if (!(await b.isVisible())) await p.locator("[data-account-trigger]").click(); await b.click(); };
-  const question = (p: Page) => p.getByRole("alertdialog").filter({ hasText: "Sign out without saving?" });
+  const question = (p: Page) => p.getByRole("alertdialog").filter({ hasText: "Sign out and discard local work?" });
   for (const withdrawn of [false, true]) {
     it(`${withdrawn ? "withdrawn" : "shown"}: it asks as unconfirmed; Keep editing sends no logout and keeps it; proceeding claims no cancellation and resends nothing`, async (ctx) => {
       SKIP(ctx);
@@ -250,7 +250,7 @@ describe("the real sign-out question with an unresolved Danger request", () => {
       await question(p).getByRole("button", { name: "Keep editing" }).click(); await expect(question(p)).toHaveCount(0); expect(seen.get(p)).toEqual([]);
       if (withdrawn) await expect(warning(p)).toHaveCount(1); else await expect(p.locator("[data-danger-notice='unknown']")).toHaveCount(1);
       expect(await risk(p)).toBe("unknown"); expect(await sends(p)).toBe(1);
-      await menuSignOut(p); await question(p).getByRole("button", { name: "Sign out anyway" }).click({ noWaitAfter: true }).catch(() => {}); // the dialog leaves with the page; outcomes are asserted below
+      await menuSignOut(p); await question(p).getByRole("button", { name: "Discard local work and sign out" }).click({ noWaitAfter: true }).catch(() => {}); // the dialog leaves with the page; outcomes are asserted below
       await expect.poll(() => seen.get(p)!.length).toBe(1);
       expect(seen.get(p)).toEqual([1]); // exactly one logout, and still only the one Delete had ever been sent
       await p.context().close();
@@ -382,7 +382,7 @@ describe("R1-F1 a withdrawn request stays held until a deliberate end", () => {
       await p.evaluate(() => { (window as any).__d.read = "403"; }); await check(p); await expect(warning(p)).toHaveCount(1);
       await release(p, late); await p.waitForTimeout(200);
       const signOut = async () => { const b = p.getByRole("button", { name: /^Sign out$/ }); if (!(await b.isVisible())) await p.locator("[data-account-trigger]").click(); await b.click(); };
-      const question = p.getByRole("alertdialog").filter({ hasText: "Sign out without saving?" });
+      const question = p.getByRole("alertdialog").filter({ hasText: "Sign out and discard local work?" });
       await signOut(); await expect(question).toContainText("A save has no confirmed outcome yet"); expect(calls).toEqual([]);
       await question.getByRole("button", { name: "Keep editing" }).click(); await expect(question).toHaveCount(0); expect(calls).toEqual([]);
       await expect(p.locator("[data-danger-warning-stop]")).toHaveCount(1); expect(await risk(p)).toBe("unknown"); expect(await sends(p)).toBe(1);
