@@ -4,7 +4,7 @@ import { can } from "@/lib/domain/capabilities";
 import { notEnabled } from "@/lib/server/db-errors";
 import { listIssues } from "@/lib/server/plan-issues";
 import { recordsForEvent } from "@/lib/server/acknowledgements";
-import { readRunEvents } from "@/lib/server/run-log";
+import { readRunChain } from "@/lib/server/run-log";
 import { loadReadiness } from "@/lib/server/readiness-store";
 import { buildReadinessView } from "@/lib/readiness-view";
 import { effectiveOccurrences } from "@/lib/plan/execution-log";
@@ -61,10 +61,14 @@ export async function GET(request: Request, { params }: { params: Promise<{ even
     const r = (run.data as Row[] | null)?.[0];
     if (!r) return NextResponse.json({ ok: true, report: { asOf, scope: "One show", basis: "No run recorded", complete: true, limits: ["No live run has been recorded for this show."], rows: [], performedCount: 0, plannedCount: 0 } }, { headers: NO_STORE });
     const base = baselineFor(r.basis_snapshot, showId);
-    const log = await readRunEvents(l.client, l.ctx.eventId, { runId: r.id as string, limit: 1000 });
+    // KF-11: a recovery from Finish opens a new run that continues the ended one; the report reads the chain, so it agrees with the live timing (which keeps the cue times from before Finish).
+    const log = await readRunChain(l.client, l.ctx.eventId, r.id as string, { limit: 1000 });
     const events = log.enabled && log.ok ? log.events : [];
     const basis = r.basis_kind === "issue" ? `Issued version ${r.basis_version_number}` : "A draft plan that was not an issued version";
-    return NextResponse.json({ ok: true, report: issuedVsRun({ planned: base.ok ? base.cues : [], baselineKnown: base.ok, baselineWhy: base.ok ? undefined : base.why, occurrences: effectiveOccurrences(events), basisLabel: `${basis} (run ${r.state}, started ${r.started_at ?? "unknown"})`, asOf, logReadable: log.enabled && log.ok, logTruncated: events.length >= 1000 }) }, { headers: NO_STORE });
+    const report = issuedVsRun({ planned: base.ok ? base.cues : [], baselineKnown: base.ok, baselineWhy: base.ok ? undefined : base.why, occurrences: effectiveOccurrences(events), basisLabel: `${basis} (run ${r.state}, started ${r.started_at ?? "unknown"})`, asOf, logReadable: log.enabled && log.ok, logTruncated: events.length >= 1000 });
+    if (log.enabled && log.ok && log.chain.length > 1) report.limits = [...report.limits, `This run continues ${log.chain.length - 1} earlier run${log.chain.length > 2 ? "s" : ""} of the same show that ended with Finish and were then recovered; their records are included, oldest first. The earlier runs are stored unchanged.`];
+    if (log.enabled && log.ok && log.broken) { report.complete = false; report.limits = [...report.limits, "An earlier run this one continues could not be read, so its records are missing here."]; }
+    return NextResponse.json({ ok: true, report }, { headers: NO_STORE });
   }
 
   if (kind === "acknowledgements") {

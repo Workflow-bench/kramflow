@@ -80,6 +80,10 @@ jobs:
       - name: SQL checks (KF-05, local stack)
         run: docker exec -i supabase_db_kramflow-ci psql -U postgres -v ON_ERROR_STOP=1 -q < supabase/tests/trash_presenter_contact.sql
 
+      # KF-11: a finished session stays finished when a cue is added (trigger on programs).
+      - name: SQL checks (KF-11, local stack)
+        run: docker exec -i supabase_db_kramflow-ci psql -U postgres -v ON_ERROR_STOP=1 -q < supabase/tests/finished_position_survives_new_cues.sql
+
       - name: Build
         run: |
           set -a; . "$CI_ENV_FILE"; set +a

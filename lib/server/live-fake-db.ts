@@ -140,7 +140,14 @@ export function makeFakeLive() {
     q.in = () => q;
     q.order = () => q;
     q.limit = () => q;
-    q.then = (res: (v: unknown) => void) => res({ data: rows(), error: null });
+    q.then = (res: (v: unknown) => void) => {
+      // An awaited update on runs (endLiveRun): apply it to the rows the filters match, as the database would.
+      if (name === "runs" && upd) {
+        for (const r of rows()) Object.assign(r, upd);
+        return res({ data: null, error: null });
+      }
+      return res({ data: rows(), error: null });
+    };
     q.single = async () => {
       if (name !== "live_state") return { data: null, error: null };
       const snapshot = { ...db.live };

@@ -52,6 +52,13 @@ export async function getRunningRun(client: SupabaseClient, eventId: string, sho
   return { enabled: true, ok: true, value: data ? map(data as RunRow) : null };
 }
 
+/** The show's most recently ended live run (Finish), if any. A recovery from Finish records it as the run the new one continues (KF-11). Null when there is none or it cannot be read. */
+export async function getLatestEndedRun(client: SupabaseClient, eventId: string, showId: string): Promise<string | null> {
+  const { data, error } = await client.from("runs").select("id, ended_at").eq("event_id", eventId).eq("show_id", showId).eq("kind", "live").eq("state", "ended").order("ended_at", { ascending: false }).limit(1);
+  if (error || !data) return null;
+  return (data as { id: string }[])[0]?.id ?? null;
+}
+
 /** The plan this run would pin right now: the issued version that matches it exactly, else the draft. */
 export async function resolveBasis(client: SupabaseClient, eventId: string, sessions: Session[]): Promise<{ basis: PlanBasis; snapshot: PlanSnapshot }> {
   const snapshot = buildPlanSnapshot(sessions);
@@ -99,8 +106,8 @@ export async function startLiveRun(
   return { enabled: true, ok: true, value: { run: map(data as RunRow), created: true } };
 }
 
-/** End or abort the running live run of a show. Only that row's state changes; nothing is deleted. */
-export async function endLiveRun(client: SupabaseClient, input: { eventId: string; showId: string; state: Extract<RunState, "ended" | "aborted"> }): Promise<RunOutcome<{ ended: boolean }>> {
+/** End or abort the running live run of a show. Only that row's state changes; nothing is deleted. When a run was ended, `run` is that run as it stood (its id and plan basis), so the command that ended it can be recorded in it (KF-11). */
+export async function endLiveRun(client: SupabaseClient, input: { eventId: string; showId: string; state: Extract<RunState, "ended" | "aborted"> }): Promise<RunOutcome<{ ended: boolean; run?: StoredRun }>> {
   const current = await getRunningRun(client, input.eventId, input.showId);
   if (!current.enabled) return current;
   if (!current.ok) return current;
@@ -108,7 +115,7 @@ export async function endLiveRun(client: SupabaseClient, input: { eventId: strin
   if (!canTransitionRun(current.value.state, input.state)) return { enabled: true, ok: true, value: { ended: false } };
   const { error } = await client.from("runs").update({ state: input.state, ended_at: new Date().toISOString() }).eq("id", current.value.id).eq("state", "running");
   if (error) return notEnabled(error) ? { enabled: false } : { enabled: true, ok: false, message: "Couldn't close the run." };
-  return { enabled: true, ok: true, value: { ended: true } };
+  return { enabled: true, ok: true, value: { ended: true, run: current.value } };
 }
 
 /** What changed in the plan since this run started, reviewed for a live show. */
