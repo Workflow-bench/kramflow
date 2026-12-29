@@ -237,7 +237,8 @@ describe("D03/D04 explicit sign-out scopes and an honest workflow", () => {
     await expect(p.locator("[data-account-actions]")).toContainText("Other tabs and windows in this browser share it");
     await expect(p.locator("[data-account-actions]")).toContainText("Your other sessions on other browsers or devices stay signed in");
     await p.locator("[data-signout-here]").dblclick();
-    expect(await X(p, "locks")).toBe(1);
+    await expect.poll(() => X(p, "locks")).toBe(1); // the question now reads what other tabs are sending before it answers, so the request starts a moment after the click, not within it
+    await p.waitForTimeout(400); expect(await X(p, "locks"), "a double click still sends once").toBe(1);
     await X(p, "lockRelease", false);
     await expect(p.locator("[data-signout-here-failed]")).toContainText("may or may not still be signed in");
     await close(p);
@@ -394,7 +395,7 @@ describe("D03/D04 explicit sign-out scopes and an honest workflow", () => {
     SKIP(ctx);
     const p = await open({ everywhere: "hold" });
     await everywhereBtn(p).click(); await confirmBtn(p).click();
-    expect(await sent(p)).toHaveLength(1);
+    await expect.poll(() => sent(p)).toHaveLength(1); // the request starts after the question has read what other tabs are sending
     await X(p, "setDefault", { mode: "ok", body: body(U.b, [ent(1, { browser: "Edge", system: "Windows" })]) });
     await p.evaluate(() => (window as any).__setUser("user-bbbb"));
     await expect(p.locator("[data-session-row]")).toContainText("Edge on Windows");
@@ -443,8 +444,8 @@ describe("D03/D04 explicit sign-out scopes and an honest workflow", () => {
     await expect(q()).toContainText("unsaved changes"); await expect(q()).toContainText("not saved or kept anywhere");
     expect(await X(p, "locks")).toBe(0);
     await q().getByRole("button", { name: "Keep editing" }).click(); await expect(q()).toHaveCount(0); expect(await X(p, "locks")).toBe(0);
-    await p.locator("[data-signout-here]").click(); await p.keyboard.press("Escape"); await expect(q()).toHaveCount(0);
-    await p.locator("[data-signout-here]").click(); await p.mouse.click(4, 4); await expect(q()).toHaveCount(0);
+    await p.locator("[data-signout-here]").click(); await expect(q()).toBeVisible(); await p.keyboard.press("Escape"); await expect(q()).toHaveCount(0); // the question appears after a short read of what other tabs are sending: wait for it, then press Escape
+    await p.locator("[data-signout-here]").click(); await expect(q()).toBeVisible(); await p.mouse.click(4, 4); await expect(q()).toHaveCount(0);
     expect(await X(p, "locks")).toBe(0);
     await goTo(p, "Event Details"); expect(await name.inputValue()).toBe("Unsaved owner draft"); await goTo(p, "Signed-in devices");
     // global path: the panel's own confirmation first, then the question, then (only on proceed) the single request

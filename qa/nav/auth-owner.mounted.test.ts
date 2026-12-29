@@ -360,10 +360,61 @@ describe("KF-17: sign-out and the work kept on this device (real provider)", () 
     const notice = p.getByRole("alertdialog").filter({ hasText: "Signed out, but some work is still on this device" });
     await expect(notice).toBeVisible();
     await expect(notice).toContainText("could not remove all of this account's unsent work");
-    await expect(notice).toContainText("not shown to anyone who signs in here");
+    await expect(notice).toContainText("does not show it to anyone who signs in here");
+    await expect(notice).toContainText("It is not encrypted");
     expect(await stays(p), "the page waits until the person has read it").toBe(true);
     await notice.getByRole("button", { name: "OK" }).click();
     expect(await away(p)).toBe(true);
+    // The page the person lands on still carries the warning (the navigation is a seam here, so the landing page is the same app, signed out, mounted afresh).
+    await p.goto(`file://${path.join(prepared.dir, "index.html")}#signedout`); // the landing page: a fresh document of the app, nobody signed in, the same tab
+    await expect(ident(p)).toHaveText("none");
+    const landed = p.locator("[data-discard-notice]");
+    await expect(landed).toBeVisible();
+    await expect(landed).toContainText("Signed out, but some work is still on this device");
+    await expect(landed).toContainText("not encrypted");
+    expect(await p.locator("body").innerText()).not.toContain(`${A}`); // no account named
+    await landed.getByRole("button", { name: "Dismiss" }).click();
+    await expect(landed).toHaveCount(0);
+    await p.reload(); await expect(ident(p)).toHaveText("none");
+    await expect(landed).toHaveCount(0); // dismissed means dismissed
+    await p.context().close();
+  });
+  it("(6c) removal failed and the warning's own storage refused too: the warning shown before leaving is all there is, and the page still leaves after it", async (ctx) => {
+    SKIP(ctx);
+    const p = await open(); await seedWork(p, A);
+    await act(p, "lock", "K"); await confirmDlg(p).getByRole("button", { name: "Discard local work and sign out" }).click();
+    await expect.poll(async () => (await nets(p)).length).toBe(1);
+    await p.evaluate(() => {
+      const orig = Storage.prototype.removeItem; Storage.prototype.removeItem = function (k: string) { if (String(k).includes(":comment")) throw new DOMException("quota", "QuotaExceededError"); return orig.call(this, k); };
+      Object.defineProperty(window, "sessionStorage", { configurable: true, get() { throw new DOMException("denied", "SecurityError"); } });
+    });
+    await X(p, "ack", 0);
+    const notice = p.getByRole("alertdialog").filter({ hasText: "Signed out, but some work is still on this device" });
+    await expect(notice).toBeVisible();
+    await notice.getByRole("button", { name: "OK" }).click();
+    expect(await away(p)).toBe(true);
+    await p.context().close();
+  });
+  it("(3b) the page that started a discarding sign-out takes no edits while the answer is awaited; a refusal, a lost acknowledgement and an expiry all lift it, a confirmation leaves", async (ctx) => {
+    SKIP(ctx);
+    const p = await open(); await seedWork(p, A);
+    const pend = () => p.evaluate(() => (window as any).__discardPending() as boolean);
+    expect(await pend()).toBe(false);
+    await act(p, "lock", "K"); expect(await pend(), "asking the question does not hold the page").toBe(false);
+    await confirmDlg(p).getByRole("button", { name: "Keep editing" }).click(); expect(await pend()).toBe(false);
+    for (const [i, how] of (["refuse", "lose"] as const).entries()) {
+      await act(p, "lock", `K${i}`); await confirmDlg(p).getByRole("button", { name: "Discard local work and sign out" }).click();
+      await expect.poll(async () => (await nets(p)).length).toBe(i + 1);
+      expect(await pend(), "held while the answer is awaited").toBe(true);
+      if (how === "refuse") await X(p, "respond", 0, 500, { ok: false }); else await X(p, "lose", 0);
+      await expect.poll(() => result(p, `K${i}`)).toBe(false);
+      expect(await pend(), `lifted after a ${how}`).toBe(false);
+    }
+    await act(p, "lock", "K9"); await confirmDlg(p).getByRole("button", { name: "Discard local work and sign out" }).click();
+    await expect.poll(async () => (await nets(p)).length).toBe(3);
+    expect(await pend()).toBe(true);
+    await X(p, "ack", 0);
+    expect(await away(p), "a confirmation leaves the page; the hold ends with it").toBe(true);
     await p.context().close();
   });
   it("(6b) a lost acknowledgement leaves the work, and a session that then turns out to be over (expiry) shows no identity and still discards nothing", async (ctx) => {

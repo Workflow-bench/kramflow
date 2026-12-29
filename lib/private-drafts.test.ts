@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { combineWork, countWork, discardGeneration, discardLocalWork, hasContent, localWorkSummary, purgeDraftsFor, registerLiveWork, storedWork, writeDraft, DRAFT_MAX_AGE_MS } from "@/lib/private-drafts";
+import { combineWork, countWork, discardGeneration, discardLocalWork, hasContent, localWorkSummary, localWorkSummaryChecked, purgeDraftsFor, registerLiveWork, storedWork, writeDraft, DRAFT_MAX_AGE_MS } from "@/lib/private-drafts";
 import { setSessionUserId } from "@/lib/auth/session-identity";
-import { DISCARD_INCOMPLETE_TEXT, localWorkLines, localWorkRisk } from "@/lib/nav/work-risk";
+import { DISCARD_INCOMPLETE_TEXT, localWorkLines, localWorkRisk, SIGN_OUT_CLOSING } from "@/lib/nav/work-risk";
 
 // A browser-like Storage: stored keys are the object's own enumerable keys (as Object.keys(localStorage) shows them); the methods are not.
 function makeStorage(over: Partial<Record<"getItem" | "setItem" | "removeItem", (...a: string[]) => unknown>> = {}) {
@@ -176,7 +176,51 @@ describe("what the account holds: stored work and work held on pages, each item 
     expect(unsure).toContain("cannot be counted");
     expect(unsure).not.toMatch(/\bno (unsent )?work\b|nothing (is )?(kept|saved|unsent)/i);
     expect(DISCARD_INCOMPLETE_TEXT).toContain("could not remove all");
-    expect(DISCARD_INCOMPLETE_TEXT).toContain("not shown to anyone who signs in here");
+    expect(DISCARD_INCOMPLETE_TEXT).toContain("does not show it to anyone who signs in here");
+    // Accurate about what the protection is: the app does not show it, but the storage is not encrypted and can be inspected.
+    expect(DISCARD_INCOMPLETE_TEXT).toContain("It is not encrypted");
+    expect(DISCARD_INCOMPLETE_TEXT).toContain("anyone who can inspect this browser's storage can read it");
+    expect(DISCARD_INCOMPLETE_TEXT).not.toMatch(/\b(secure|private|protected|safe)\b/i);
+  });
+  it("the sign-out question tells the person that edits made while the sign-out waits are discarded too, and that the page takes none", () => {
+    expect(SIGN_OUT_CLOSING).toContain("including anything you type or change while the sign-out is waiting for an answer");
+    expect(SIGN_OUT_CLOSING).toContain("takes no more edits until the answer arrives");
+    expect(SIGN_OUT_CLOSING).toContain("if the sign-out is refused, you can keep editing and nothing is lost");
+  });
+});
+
+// A note is on its way the moment a tab takes its send lock, BEFORE anything is stored that says "sending" (KF-17, other-tab sends).
+describe("localWorkSummaryChecked counts notes any tab is sending right now", () => {
+  const nav = globalThis as unknown as { navigator?: unknown };
+  const realNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const withLocks = async (locks: unknown, fn: () => Promise<void>) => {
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: { locks }, writable: true });
+    try { await fn(); } finally { if (realNav) Object.defineProperty(globalThis, "navigator", realNav); else delete nav.navigator; }
+  };
+  const held = (...names: string[]) => ({ request: () => Promise.resolve(), query: () => Promise.resolve({ held: names.map((name) => ({ name })), pending: [] }) });
+  const lockOf = (user: string, eventId: string, id: string) => `kramflow-send:${user}:${eventId}:${id}`;
+  it("a note whose lock is held but that nothing stored mentions yet is ONE sending note; none held and nothing stored is nothing, and exactly", async () => {
+    localStorage.clear();
+    await withLocks(held(lockOf("user-a", "event-1", QID(1))), async () => {
+      expect(await localWorkSummaryChecked("user-a")).toMatchObject({ sending: 1, queued: 0, drafts: 0, uncertain: false });
+    });
+    await withLocks(held(), async () => { expect(await localWorkSummaryChecked("user-a")).toEqual({ drafts: 0, queued: 0, sending: 0, unknown: 0, memoryDrafts: 0, memoryNotes: 0, uncertain: false }); });
+  });
+  it("a stored queued note whose lock another tab holds is ONE note, and the worse state (sending) wins; a lock of another account is never counted", async () => {
+    localStorage.clear();
+    localStorage.setItem(A2, wrap({ entries: [entry(1, "queued")], gone: [] }));
+    await withLocks(held(lockOf("user-a", "event-2", QID(1)), lockOf("user-b", "event-2", QID(9))), async () => {
+      expect(await localWorkSummaryChecked("user-a")).toMatchObject({ sending: 1, queued: 0, uncertain: false });
+    });
+  });
+  it("where the locks cannot be read (unsupported, or the read fails) the count says it cannot be complete, never an exact number or 'nothing'", async () => {
+    localStorage.clear();
+    await withLocks(undefined, async () => { expect(await localWorkSummaryChecked("user-a")).toMatchObject({ sending: 0, uncertain: true }); });
+    await withLocks({ request: () => Promise.resolve(), query: () => Promise.reject(new Error("no")) }, async () => { expect(await localWorkSummaryChecked("user-a")).toMatchObject({ uncertain: true }); });
+    expect(localWorkRisk(await (async () => { let w!: Awaited<ReturnType<typeof localWorkSummaryChecked>>; await withLocks(undefined, async () => { w = await localWorkSummaryChecked("user-a"); }); return w; })())).toBe("unsaved");
+  });
+  it("nobody signed in has nothing to count and nothing uncertain", async () => {
+    await withLocks(undefined, async () => { expect(await localWorkSummaryChecked(null)).toMatchObject({ drafts: 0, queued: 0, sending: 0, unknown: 0, uncertain: false }); });
   });
 });
 

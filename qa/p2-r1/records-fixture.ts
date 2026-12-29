@@ -2,7 +2,8 @@
 // run here over the in-memory model in lib/test/readiness-fake-db.ts. Only the HTTP layer is replaced, by a disposable transport that can commit-then-lose an answer, never
 // deliver a request, stall a body, corrupt a 2xx, answer 5xx after committing, or delay. It is a model: no RLS, no locking, no real database or realtime.
 import { getRawSessionUserId, setSessionUserId } from "@/lib/auth/session-identity";
-import { discardLocalWork, localWorkSummary } from "@/lib/private-drafts";
+import { discardLocalWork, localWorkSummary, localWorkSummaryChecked } from "@/lib/private-drafts";
+import { beginSignOutDiscard } from "@/lib/auth/sign-out-pending";
 import { makeReadinessFake } from "@/lib/test/readiness-fake-db";
 import { createRecord, listRecords, removeRecord, updateRecord } from "@/lib/server/ops-records";
 import { KIND_IDS, KINDS, type Kind } from "@/lib/domain/ops-records";
@@ -91,6 +92,7 @@ const breakStorage = (how: "throw" | "denied" | "silent") => {
   else Object.defineProperty(window, "localStorage", { configurable: true, get() { throw new DOMException("Access is denied for this document.", "SecurityError"); } });
 };
 const fixStorage = () => { Storage.prototype.setItem = realSetItem; if (realLocalStorage) Object.defineProperty(window, "localStorage", realLocalStorage); else delete (window as unknown as Record<string, unknown>).localStorage; };
+let pendingLift: (() => void) | null = null;
 w.__h = {
   breakStorage, fixStorage,
   mode,
@@ -106,6 +108,10 @@ w.__h = {
   outstandingReads: () => readsOutstanding,
   // KF-17: what the sign-out question would count for whoever is signed in now, and what a confirmed discard of one account does.
   work: () => localWorkSummary(getRawSessionUserId()),
+  workChecked: () => localWorkSummaryChecked(getRawSessionUserId()), // also counts notes any tab is sending right now (their send locks), as the sign-out question does
+  // A discarding sign-out that is waiting for its answer: begin, then end (a refusal, a lost acknowledgement or an expiry lifts it; nothing is removed here).
+  beginPending: () => { pendingLift?.(); pendingLift = beginSignOutDiscard(); },
+  endPending: () => { pendingLift?.(); pendingLift = null; },
   discard: (id: string) => discardLocalWork(id),
   gen: (id: string) => localStorage.getItem(`kramflow-discard-gen:${id}`) ?? "0",
 };

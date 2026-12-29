@@ -7,6 +7,8 @@ import { useEffect, useState } from "react";
 import { AuthProvider, useAuth } from "../../components/auth/auth-context";
 import { registerWorkRisk, type WorkRisk } from "@/lib/nav/work-risk";
 import { registerLiveWork, type WorkItem } from "@/lib/private-drafts";
+import { signOutDiscardPending } from "@/lib/auth/sign-out-pending";
+import { DiscardNotice } from "../../components/auth/discard-notice";
 
 const w = window as any;
 const b64 = (o: unknown) => btoa(JSON.stringify(o)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
@@ -15,6 +17,8 @@ const token = (sid: string) => `${b64({ alg: "none" })}.${b64({ session_id: sid 
 const sess = (id: string, sid: string) => ({ user: { id, email: `${id}@example.com`, user_metadata: { name: id } }, access_token: token(sid) });
 let cb: any = null; let current: any = sess("user-aaaa", "sess-a1");
 w.__sb = { callback: (f: any) => { cb = f; w.__subs = (w.__subs || 0) + 1; }, session: () => current, emit: (event: string, id: string, sid: string) => { current = sess(id, sid); cb?.(event, current); }, signedOut: () => { current = null; cb?.("SIGNED_OUT", null); } };
+
+if (location.hash.includes("signedout")) current = null; // the page the person lands on after leaving: nobody is signed in
 
 type Held = { path: string; body: any; resolve: (r: Response) => void; reject: (e: Error) => void };
 const calls: { path: string; body: any }[] = []; const held: Held[] = [];
@@ -41,6 +45,7 @@ w.__live = [] as WorkItem[];
 registerLiveWork(() => w.__live);
 
 const results: Record<string, unknown> = {}; w.__results = results;
+w.__discardPending = () => signOutDiscardPending(); // the page that started a discarding sign-out takes no edits while this is true
 function Probe() {
   const a = useAuth();
   useEffect(() => {
@@ -54,6 +59,6 @@ function Probe() {
 function Root() {
   const [on, setOn] = useState(true);
   useEffect(() => { w.__remount = (v: boolean) => setOn(v); }, []);
-  return on ? <AuthProvider><Probe /></AuthProvider> : <p data-unmounted>unmounted</p>;
+  return on ? <><DiscardNotice /><AuthProvider><Probe /></AuthProvider></> : <p data-unmounted>unmounted</p>;
 }
 createRoot(document.getElementById("root")!).render(<Root />);

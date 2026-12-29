@@ -35,7 +35,8 @@ describe("offline caches", () => {
       "components/dashboard/getting-started-checklist.tsx", // a dismissed flag
       "lib/readiness-cache.ts", // offline copies (essentials text + file references; the person's OWN call answer): per signed-in identity and event, offered only when the server could not be reached, removed on sign-out, identity change, refusal and after 3 days
       "components/rehearsal/persisted-run.ts", // the rehearsal's live POSITION (no cues)
-      "lib/private-drafts.ts", // typed-but-unsent record drafts: per signed-in identity, event and kind; only while the server has just shown the person may use the kind; purged on identity change, sign-out and refusal; the old event-only key is deleted, never reassigned (R1 F6)
+      "lib/auth/discard-notice.ts", // KF-17: ONE boolean in sessionStorage (this tab only) so the warning that a confirmed sign-out could not remove all local work is still shown on the page the person lands on; no account, text or count
+      "lib/private-drafts.ts", // typed-but-unsent record drafts: per signed-in identity, event and kind; only while the server has just shown the person may use the kind; kept for their own account (never shown to another), removed when the person discards on a confirmed sign-out, on refusal, and by the owner's own expiry; the old event-only key is deleted, never reassigned (R1 F6, KF-17)
       "lib/readiness-time.ts", // one number: the chosen upcoming-needs window (a display convenience; found by the R1 detector, reviewed: no plan content, no person)
       "lib/use-plan-view.ts", // column layout and density for one event (a display convenience; found by the R1 detector, reviewed: no cue, contact or person)
       "lib/client-id.ts", // this tab's device id

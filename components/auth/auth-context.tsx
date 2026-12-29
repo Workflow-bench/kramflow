@@ -8,6 +8,8 @@ import { resetRehearsalRuns } from "@/components/rehearsal/persisted-run";
 import { leaveToStart } from "@/lib/auth/navigate";
 import { useSignOutQuestion, type SignOutAnswer } from "@/components/auth/sign-out-question";
 import { discardLocalWork } from "@/lib/private-drafts";
+import { beginSignOutDiscard } from "@/lib/auth/sign-out-pending";
+import { rememberIncompleteDiscard } from "@/lib/auth/discard-notice";
 
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
@@ -130,6 +132,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (discard && !discard.complete) {
       // The server confirmed the sign-out, but some of the work could not be removed from this device: say so, then leave. Never report a discard that did not happen.
       trace("provider:discard-incomplete");
+      rememberIncompleteDiscard(); // the same warning is shown again on the page the person lands on (where this cannot be stored, the one shown here is the only one)
       void question.tell().then(() => { trace("provider:leaveToStart"); leaveToStart(); });
       return true;
     }
@@ -145,9 +148,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!answer.go) return true;
     if (!ctl || !owner || ctl !== controllerRef.current || !ctl.isCurrent(owner)) return true;
     trace("provider:logout-request");
-    const confirmed = await requestSignOut();
-    trace(`provider:logout-response confirmed=${confirmed}`);
-    return finishSignOut(confirmed, ctl, owner, answer.discard ? account : null);
+    const lift = answer.discard ? beginSignOutDiscard() : () => {}; // the page that started a discarding sign-out takes no edits until the answer is in (lifted whatever the answer is)
+    try {
+      const confirmed = await requestSignOut();
+      trace(`provider:logout-response confirmed=${confirmed}`);
+      return finishSignOut(confirmed, ctl, owner, answer.discard ? account : null);
+    } finally { lift(); }
   }
   // Same cleanup as an ordinary sign-out, but only for the strict acknowledgement of the global request for THIS account and only for the owner that sent it. A refusal or an unknown outcome applies nothing. A reply that
   // arrives after the deadline is applied by the same rules (it is still the answer to the attempt that asked).
@@ -158,10 +164,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!answer.go) return { kind: "kept" };
     if (ctl !== controllerRef.current || !ctl.isCurrent(owner)) return { kind: "kept" }; // the owner changed while the question was open: nothing was sent
     const discardFor = answer.discard ? accountId : null;
-    const outcome = await requestSignOutEverywhere(accountId, attemptId, fetch, undefined, (late) => { if (late.kind === "done") finishSignOut(true, ctl, owner, discardFor); onLate?.(late); });
-    // The outcome is returned as it was (a real acknowledgement is "done" whoever owns the browser now); only the SIDE EFFECTS are owner-fenced inside finishSignOut.
-    if (outcome.kind === "done") finishSignOut(true, ctl, owner, discardFor);
-    return outcome;
+    const lift = answer.discard ? beginSignOutDiscard() : () => {}; // see lock(): no edits on this page while the answer is awaited
+    try {
+      const outcome = await requestSignOutEverywhere(accountId, attemptId, fetch, undefined, (late) => { if (late.kind === "done") finishSignOut(true, ctl, owner, discardFor); onLate?.(late); });
+      // The outcome is returned as it was (a real acknowledgement is "done" whoever owns the browser now); only the SIDE EFFECTS are owner-fenced inside finishSignOut.
+      if (outcome.kind === "done") finishSignOut(true, ctl, owner, discardFor);
+      return outcome;
+    } finally { lift(); }
   }
 
   return (

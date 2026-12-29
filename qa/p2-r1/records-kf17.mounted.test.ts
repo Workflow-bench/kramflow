@@ -217,3 +217,106 @@ describe("KF-17 (4): a discard is fenced to its account and to the moment it hap
     } finally { await ctx.close(); }
   });
 });
+
+describe("KF-17 (hardening 2): another tab's send is counted from the moment it takes the note's lock, and an uncountable state is said", () => {
+  it("a note another tab is sending (its lock held, nothing stored yet) is counted as sending; with the lock released it is not; where locks cannot be read the count says it cannot be complete", async (c) => {
+    if (SKIP(c)) return;
+    const ctx = await newContext();
+    try {
+      const one = await open(ctx);
+      const two = await open(ctx);
+      const id = "00000000-0000-4000-8000-0000000000aa";
+      expect(await h(one, "workChecked()")).toMatchObject({ sending: 0, queued: 0, uncertain: false });
+      await two.evaluate((n) => { (window as unknown as { __release: () => void }).__release = () => {}; return new Promise<void>((acquired) => { void navigator.locks.request(n, () => { acquired(); return new Promise<void>((done) => { (window as unknown as { __release: () => void }).__release = done; }); }); }); }, `kramflow-send:manager-a:fixture-event:${id}`);
+      expect(await h(one, "workChecked()"), "the first send of a note holds its lock BEFORE anything is stored").toMatchObject({ sending: 1, uncertain: false });
+      expect(mineOf(await keys(one), "manager-a"), "nothing is stored for it yet").toEqual([]);
+      await two.evaluate(() => (window as unknown as { __release: () => void }).__release());
+      await expect.poll(() => h(one, "workChecked()")).toMatchObject({ sending: 0, uncertain: false });
+      await one.evaluate(() => { Object.defineProperty(navigator, "locks", { configurable: true, value: undefined }); });
+      expect(await h(one, "workChecked()"), "locks unreadable: not an exact count, not 'nothing'").toMatchObject({ uncertain: true });
+    } finally { await ctx.close(); }
+  });
+});
+
+describe("KF-17 (hardening 3): while a discarding sign-out waits for its answer the page takes no edits, sends nothing, and loses nothing when the answer is a refusal", () => {
+  it("fields, Add and the queue buttons are held; the connection returning sends nothing; lifting it returns the form as it was, with the typed text and the stored draft intact", async (c) => {
+    if (SKIP(c)) return;
+    const ctx = await newContext();
+    try {
+      const page = await open(ctx);
+      await ctx.setOffline(true);
+      await fill(page, Q); await add(page);
+      await expect(entries(page).filter({ hasText: Q })).toHaveAttribute("data-state", "queued");
+      await fill(page, D);
+      await expect.poll(async () => (await keys(page)).some((k) => k.endsWith(":comment"))).toBe(true);
+      const storedBefore = await h<Record<string, string>>(page, "storage()");
+      const sentBefore = (await posts(page)).length;
+
+      await h(page, "beginPending()");
+      await expect(page.getByLabel("Comment *")).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Add comment" })).toBeDisabled();
+      await expect(entries(page).getByRole("button", { name: "Send now" })).toBeDisabled();
+      await expect(entries(page).getByRole("button", { name: "Discard" })).toBeDisabled();
+      await page.getByLabel("Comment *").fill("KF17H TYPED WHILE PENDING", { force: true, timeout: 1500 }).catch(() => {}); // a disabled field takes nothing
+      await ctx.setOffline(false);
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await page.waitForTimeout(900);
+      expect((await posts(page)).length, "no send while the sign-out waits").toBe(sentBefore);
+      expect(await h<Record<string, string>>(page, "storage()"), "nothing was written or removed").toEqual(storedBefore);
+
+      await h(page, "endPending()"); // refusal, lost acknowledgement or expiry
+      await expect(page.getByLabel("Comment *")).toBeEnabled();
+      await expect(page.getByLabel("Comment *")).toHaveValue(D);
+      await page.getByLabel("Comment *").fill(D + " more");
+      await expect.poll(async () => JSON.stringify(await h(page, "storage()"))).toContain(D + " more");
+      await expect(entries(page).getByRole("button", { name: "Send now" })).toBeEnabled();
+    } finally { await ctx.close(); }
+  });
+});
+
+describe("KF-17 (hardening 5): after a confirmed sign-out whose removal failed, retained work stays out of the signed-out app and an older tab can neither resume sending nor write it back", () => {
+  it("removal refused: the older tab drops its copy, sends nothing when the connection returns, stores nothing typed afterwards; signed out shows nothing; another account sees nothing; the owner can still recover it", async (c) => {
+    if (SKIP(c)) return;
+    const ctx = await newContext();
+    try {
+      const old = await open(ctx);
+      await pending(old, ctx);
+      const other = await open(ctx);
+      await expect(entries(other)).toHaveCount(2, { timeout: 30_000 });
+      const sentBefore = (await posts(old)).length;
+
+      // The sign-out was confirmed in this tab, but the browser refuses to remove the stored work.
+      await other.evaluate(() => { Storage.prototype.removeItem = function () { throw new DOMException("refused", "InvalidStateError"); }; });
+      const result = await h<{ complete: boolean; remaining: number }>(other, "discard('manager-a')");
+      expect(result.complete).toBe(false);
+      expect(result.remaining).toBeGreaterThan(0);
+      expect(mineOf(await keys(other), "manager-a").length, "what the browser refused to remove is still stored").toBeGreaterThan(0);
+
+      // The older tab is fenced by the generation: it drops what it held and takes nothing more.
+      await expect(entries(old)).toHaveCount(0, { timeout: 30_000 });
+      await ctx.setOffline(false);
+      await old.evaluate(() => window.dispatchEvent(new Event("online")));
+      await old.waitForTimeout(1200);
+      expect((await posts(old)).length, "the older tab did not resume sending the retained note").toBe(sentBefore);
+      const storedAfterFence = await h<Record<string, string>>(old, "storage()");
+      await fill(old, "KF17H TYPED IN THE OLD TAB");
+      await old.waitForTimeout(700);
+      const afterTyping = await h<Record<string, string>>(old, "storage()");
+      expect(JSON.stringify(afterTyping), "discarded work was not written back, and nothing typed afterwards was kept").not.toContain("KF17H TYPED IN THE OLD TAB");
+      expect(Object.keys(afterTyping).sort()).toEqual(Object.keys(storedAfterFence).sort());
+
+      // Signed out: the app shows and counts nothing, and a later sign-in as someone else sees nothing.
+      await h(old, "signOut()");
+      await old.waitForTimeout(400);
+      expect(await old.locator("input, textarea").count()).toBe(0);
+      await expect(old.locator("body")).not.toContainText(Q);
+      expect(await work(old)).toMatchObject({ drafts: 0, queued: 0, sending: 0, unknown: 0, uncertain: false });
+      await h(old, "setIdentity('viewer-b','viewer')");
+      await old.locator("[data-records]").waitFor();
+      await old.waitForTimeout(500);
+      await expect(entries(old)).toHaveCount(0);
+      expect(await work(old)).toMatchObject({ drafts: 0, queued: 0, sending: 0, unknown: 0 });
+      expect((await posts(old)).length, "nothing sent under another identity").toBe(sentBefore);
+    } finally { await ctx.close(); }
+  });
+});

@@ -9,6 +9,7 @@ import { clearDrafts, discardGeneration, draftEpoch, hasContent, purgeDraftsFor,
 import { deliverable, docToStorage, emptyDoc, enqueue, isQueueKind, markSending, mergeDocs, onNoAnswer, onRefused, parseDoc, prune, recoverInterrupted, remove as removeEntry, stateWords, type QueueDoc, type QueueEntry } from "@/lib/queue/note-queue";
 import { heldLockNames, locksAvailable, sendLockName, withSendLock } from "@/lib/queue/send-lock";
 import { adoptDoc, mutateDoc, queueLockName, type DocIO } from "@/lib/queue/shared-store";
+import { signOutDiscardPending, useSignOutDiscardPending } from "@/lib/auth/sign-out-pending";
 import { getSessionUserId } from "@/lib/auth/session-identity";
 import { quiet, type Alert } from "@/lib/insight/alerts";
 import { isRefusal, useSessionIdentity } from "@/lib/readiness-cache";
@@ -138,6 +139,7 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
   const inflight = useRef(new Set<string>()); // notes this document is sending right now
   const trusted = load.s === "ready" && load.viewer.userId === identity; // the server has just shown THIS person may read THIS kind (an answer for another kind never counts)
   const canCreate = trusted && load.s === "ready" && load.viewer.writable.includes(kind); // C05: reading a kind is not the same as being allowed to write it
+  const signingOut = useSignOutDiscardPending(); // a sign-out chosen with "Discard local work" is waiting for its answer: this page takes no edits, sends nothing and removes nothing until it arrives (KF-17)
   // R1 F1: everything that touches durable storage or the queue is bound to the identity, event and draft epoch this view was mounted for, and is re-checked AFTER every await. A late answer
   // for a send made by a previous account (or after access was refused, or after this view went away) writes nothing, files nothing under whoever is signed in now, and drains nothing.
   const guard = useRef({ alive: true, epoch: draftEpoch(), trusted: false, gen: discardGeneration(identity) }); // gen: this account's work was discarded on purpose (KF-17) when it changes; this view then never writes again
@@ -312,7 +314,7 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
     document.addEventListener("visibilitychange", onShow);
     return () => { window.removeEventListener("storage", onStorage); document.removeEventListener("visibilitychange", onShow); };
   }, [access, eventId, identity]); // eslint-disable-line react-hooks/exhaustive-deps
-  const edit = (next: (p: Record<string, unknown>) => Record<string, unknown>) => setForm((p) => { const n = next(p); revs.current[dk] = (revs.current[dk] ?? 0) + 1; putDraft(dk, n); return n; });
+  const edit = (next: (p: Record<string, unknown>) => Record<string, unknown>) => { if (signOutDiscardPending()) return; setForm((p) => { const n = next(p); revs.current[dk] = (revs.current[dk] ?? 0) + 1; putDraft(dk, n); return n; }); };
   const shown = (rs: OpsRecord[]) => (activeTarget ? rs.filter((r) => r.data.targetKind === activeTarget.kind && r.data.targetId === activeTarget.id) : rs);
   const spec = KINDS[kind];
   const pickFamily = (f: Family) => { setFamily(f); setKind(KIND_IDS.find((k) => KINDS[k].family === f)!); setErrors({}); setNote(null); };
@@ -339,7 +341,7 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
 
   /** The Add form. The id and the exact text are frozen on the FIRST press; a second press while that has no confirmed answer is refused, not sent as a new record. */
   async function submitCreate() {
-    if (submittingKeys.current.has(createKey) || !canCreate) return;
+    if (submittingKeys.current.has(createKey) || !canCreate || signOutDiscardPending()) return;
     submittingKeys.current.add(createKey);
     const hold: { release: (() => void) | null } = { release: null }; // the note's lock, held for the whole first send, so no tab (this one included) takes a note that is on its way for one that was abandoned
     let sendingId: string | null = null;
@@ -406,6 +408,7 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
    * Across tabs: the note's lock is taken first, so only one tab dispatches it; a tab that finds it taken sends nothing. With no lock support nothing is sent by itself (`deliberate` is false).
    */
   async function deliver(entry: QueueEntry, deliberate = true): Promise<boolean> {
+    if (signOutDiscardPending()) return true; // a discarding sign-out is waiting for its answer: nothing starts a send meanwhile
     if (!owns()) return false;
     if (!locksAvailable()) {
       if (!deliberate) { setNote({ ok: false, text: "This browser can't tell whether another tab is already sending a waiting note, so nothing is sent on its own. The notes are kept on this device. Use Send now on the one you want sent." }); return false; }
@@ -446,7 +449,7 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
     return true;
   }
   const delivering = useRef(false);
-  const sendWaiting = async () => { if (delivering.current) return; delivering.current = true; try { for (const e of deliverable(freshDoc().entries)) { if (!owns() || !(await deliver(e, false))) break; } } finally { delivering.current = false; } };
+  const sendWaiting = async () => { if (delivering.current || signOutDiscardPending()) return; delivering.current = true; try { for (const e of deliverable(freshDoc().entries)) { if (!owns() || !(await deliver(e, false))) break; } } finally { delivering.current = false; } };
   const sendWaitingRef = useRef(sendWaiting);
   useEffect(() => { sendWaitingRef.current = sendWaiting; });
   useEffect(() => {
@@ -490,10 +493,10 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
         <h2 className="text-console-label uppercase tracking-wide text-muted-2">New {spec.label.toLowerCase()}</h2>
         <p className="mt-1 text-console-meta text-muted-2">{spec.blurb}</p>
         <form className="mt-3 min-w-0" onSubmit={(e) => { e.preventDefault(); void submitCreate(); }}>
-          <fieldset disabled={!canCreate} className="m-0 grid min-w-0 grid-cols-1 gap-3 border-0 p-0 sm:grid-cols-2 [&>*]:min-w-0">
+          <fieldset disabled={!canCreate || signingOut} className="m-0 grid min-w-0 grid-cols-1 gap-3 border-0 p-0 sm:grid-cols-2 [&>*]:min-w-0">
             {Object.entries(spec.fields).map(([key, f]) => <FieldInput key={key} id={`f-${key}`} spec={f as FieldSpec} value={form[key]} error={errors[key]} locked={!!activeTarget && (key === "targetKind" || key === "targetId")} onChange={(v) => edit((p) => { const n = { ...p }; if (v === undefined || v === "") delete n[key]; else n[key] = v; return n; })} />)}
             <div className="sm:col-span-2 flex min-w-0 flex-wrap items-center gap-3">
-              <Button type="submit" variant="primary" size="sm" className={WRAP_BTN} disabled={anyBusy || !canCreate} aria-describedby="create-why">{anyBusy ? "Waiting for an answer…" : `Add ${spec.label.toLowerCase()}`}</Button>
+              <Button type="submit" variant="primary" size="sm" className={WRAP_BTN} disabled={anyBusy || !canCreate || signingOut} aria-describedby="create-why">{anyBusy ? "Waiting for an answer…" : `Add ${spec.label.toLowerCase()}`}</Button>
               {errors._ && <span role="alert" className={`text-console-meta text-status-red ${WRAP}`}>{errors._}</span>}
             </div>
           </fieldset>
@@ -513,11 +516,11 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
                 <span className={`block text-console-meta text-muted-2 ${WRAP}`}>{stateWords(e)}</span>
                 {e.retry && <span className={`block text-console-meta text-status-orange ${WRAP}`} data-retry-note>{e.retry}</span>}
                 <span className="mt-1 flex flex-wrap gap-2">
-                  {e.state === "queued" && <Button size="sm" variant="secondary" className={WRAP_BTN} onClick={() => void deliver(e)}>Send now</Button>}
-                  {e.state === "unknown" && <Button size="sm" variant="secondary" className={WRAP_BTN} onClick={() => void deliver(e)}>Send the same request again</Button>}
+                  {e.state === "queued" && <Button size="sm" variant="secondary" className={WRAP_BTN} disabled={signingOut} onClick={() => void deliver(e)}>Send now</Button>}
+                  {e.state === "unknown" && <Button size="sm" variant="secondary" className={WRAP_BTN} disabled={signingOut} onClick={() => void deliver(e)}>Send the same request again</Button>}
                   {discarding === e.id
                     ? <><span className={`text-console-meta text-status-orange ${WRAP}`} role="alert">It may already be saved. If you discard it and write it again, the note may exist twice.</span><Button size="sm" variant="danger" className={WRAP_BTN} onClick={() => { setDiscarding(null); void commitQueue((l) => removeEntry(l, e.id)).then((ok) => { if (!ok) setNote({ ok: false, text: "Couldn't remove it from this device (storage is unavailable). It is still listed." }); }); }}>Discard anyway</Button><Button size="sm" variant="ghost" className={WRAP_BTN} onClick={() => setDiscarding(null)}>Keep it</Button></>
-                    : <Button size="sm" variant="ghost" className={WRAP_BTN} onClick={() => { if (e.state === "unknown" || e.state === "sending") setDiscarding(e.id); else void commitQueue((l) => removeEntry(l, e.id)).then((ok) => { if (!ok) setNote({ ok: false, text: "Couldn't remove it from this device (storage is unavailable). It is still listed." }); }); }}>Discard</Button>}
+                    : <Button size="sm" variant="ghost" className={WRAP_BTN} disabled={signingOut} onClick={() => { if (e.state === "unknown" || e.state === "sending") setDiscarding(e.id); else void commitQueue((l) => removeEntry(l, e.id)).then((ok) => { if (!ok) setNote({ ok: false, text: "Couldn't remove it from this device (storage is unavailable). It is still listed." }); }); }}>Discard</Button>}
                 </span>
               </li>
             ))}

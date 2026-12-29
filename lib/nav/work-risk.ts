@@ -50,6 +50,6 @@ export function localWorkLines(w: LocalWork): string[] {
   if (w.uncertain) lines.push("This browser would not say what, if anything, this device keeps for this account (storage is blocked, unreadable or not yet known). There may be more unsent work than is listed here, and it cannot be counted.");
   return lines;
 }
-export const SIGN_OUT_CLOSING = "Signing out sends nothing. If you discard, this account's unsent work is removed from this device, in every tab.";
+export const SIGN_OUT_CLOSING = "Signing out sends nothing. If you discard, this account's unsent work is removed from this device, in every tab, including anything you type or change while the sign-out is waiting for an answer. This page takes no more edits until the answer arrives; if the sign-out is refused, you can keep editing and nothing is lost.";
 /** Said when a confirmed sign-out could not remove everything it was asked to (KF-17): the person is signed out, and is told exactly what that means for the work. */
-export const DISCARD_INCOMPLETE_TEXT = "You are signed out, but this device could not remove all of this account's unsent work. What is left stays on this device, is not shown to anyone who signs in here, and comes back if this account signs in again. To remove it now, clear this site's data in the browser settings.";
+export const DISCARD_INCOMPLETE_TEXT = "You are signed out, but this device could not remove all of this account's unsent work. What is left stays in this browser's storage. This app does not show it to anyone who signs in here, and it comes back only if this account signs in again. It is not encrypted: anyone who can inspect this browser's storage can read it. To remove it now, clear this site's data in the browser settings.";

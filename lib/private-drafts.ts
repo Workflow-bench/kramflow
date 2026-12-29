@@ -2,6 +2,7 @@
 
 import { getRawSessionUserId, getSessionUserId, subscribeSessionUserId } from "@/lib/auth/session-identity";
 import { parseDoc } from "@/lib/queue/note-queue";
+import { heldLockNames } from "@/lib/queue/send-lock";
 
 // Typed-but-unsent drafts that may hold private content (crew availability, credentials, offers) (R1 F6). A draft belongs to ONE signed-in identity, ONE event and ONE record kind,
 // and exists on this device only while that identity is known and the server has just shown it may use that kind. It is never offered to a different account, never while the
@@ -135,6 +136,27 @@ export function localWorkSummary(userId: string | null | undefined): LocalWork {
   const st = storedWork(userId);
   const mine = userId ? liveWork() : [];
   return countWork(combineWork(st.items, mine), st.uncertain);
+}
+
+/**
+ * `localWorkSummary` plus the notes any tab of this browser is sending RIGHT NOW (KF-17). A tab takes a note's send lock BEFORE it writes the note as "sending", so for a moment a note is on its way with nothing in storage
+ * that says so. The lock names are read from the browser, so that note is counted too (as "sending"; an item already counted keeps its worse state). Where the locks cannot be read (no support, or the read failed), whether
+ * another tab is sending cannot be told: the result says `uncertain`, never an exact count. This reads the state at one moment; it does not stop a tab from starting a send a moment later.
+ */
+export async function localWorkSummaryChecked(userId: string | null | undefined): Promise<LocalWork> {
+  const st = storedWork(userId);
+  const mine = userId ? liveWork() : [];
+  let uncertain = st.uncertain;
+  const sending: WorkItem[] = [];
+  if (userId) {
+    const names = await heldLockNames();
+    if (names === null) uncertain = true;
+    else {
+      const prefix = `kramflow-send:${userId}:`;
+      for (const n of names) if (n.startsWith(prefix)) { const rest = n.slice(prefix.length); const i = rest.indexOf(":"); if (i > 0 && i < rest.length - 1) sending.push({ id: `note:${rest.slice(i + 1)}`, state: "sending" }); }
+    }
+  }
+  return countWork(combineWork(combineWork(st.items, sending), mine), uncertain);
 }
 
 let subscribed = false;
