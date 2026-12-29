@@ -119,3 +119,19 @@ export async function insertProgramRow(env, { id, eventId, sessionId, name, pres
   const rows = await call(env, fetchImpl, "POST", "/rest/v1/programs", { id: uuid(id), event_id: uuid(eventId), session_id: String(sessionId), name: String(name), sort_order: 999, ...(presenterContact ? { presenter_contact: String(presenterContact) } : {}) });
   return rows.length;
 }
+
+/** The run rows of one fixture event (every run, any state), service role. What is really stored. */
+export async function runsOf(env, eventId, fetchImpl = fetch) {
+  return call(env, fetchImpl, "GET", `/rest/v1/runs?event_id=eq.${uuid(eventId)}&select=id,show_id,kind,state,started_at,ended_at&order=started_at.asc,id.asc`);
+}
+
+/** The execution-log rows (run_events) of one fixture event in the order they were written, service role. */
+export async function runEventsOf(env, eventId, fetchImpl = fetch) {
+  return call(env, fetchImpl, "GET", `/rest/v1/run_events?event_id=eq.${uuid(eventId)}&select=id,seq,run_id,kind,action,program_id,occurrence_id,command_id,detail,prior_state,result_state&order=seq.asc`);
+}
+
+/** The live_state row of one fixture event (position, hold, cue times), service role. */
+export async function liveStateOf(env, eventId, fetchImpl = fetch) {
+  const rows = await call(env, fetchImpl, "GET", `/rest/v1/live_state?event_id=eq.${uuid(eventId)}&select=*`);
+  return rows[0] ?? null;
+}

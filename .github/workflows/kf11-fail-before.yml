@@ -1,0 +1,52 @@
+name: KF-11 fail-before (targeted, diagnostic branch only)
+
+# A diagnostic branch, never merged. It carries the KF-11/KF-12 real-database E2E spec on the sources BEFORE the fix (the parent commit of the fix), with only this workflow and no other, so the failure is recorded against the real isolated
+# database without a full CI run. It reads no repository secrets and only ever talks to a throwaway local Supabase stack.
+on:
+  push:
+    branches: ["diag/kf11-fail-before"]
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      STACK_DIR: ${{ github.workspace }}/../kf-stack
+      CI_ENV_FILE: ${{ github.workspace }}/../kf-ci.env
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: 3.0.0
+      - name: Start local Supabase
+        timeout-minutes: 15
+        run: |
+          node scripts/ci/local-stack.mjs prepare "$STACK_DIR"
+          if ! supabase start --workdir "$STACK_DIR" -x studio,imgproxy,edge-runtime,logflare,vector,mailpit,postgres-meta,supavisor,storage-api > "$RUNNER_TEMP/supabase-start.log" 2>&1; then
+            grep -viE "key|secret|token|jwt|password|postgresql://" "$RUNNER_TEMP/supabase-start.log" | tail -60
+            exit 1
+          fi
+          node scripts/ci/local-stack.mjs env "$STACK_DIR" "$CI_ENV_FILE"
+      - run: npx playwright install --with-deps chromium
+      - name: The E2E spec against the sources before the fix (failures are expected and are the receipt)
+        timeout-minutes: 15
+        run: |
+          set -a; . "$CI_ENV_FILE"; set +a
+          KRAMFLOW_CI_ENV_FILE="$CI_ENV_FILE" node scripts/ci/provision-ci-account.mjs
+          set -a; . "$CI_ENV_FILE"; set +a
+          npx playwright test e2e/live-run-history.spec.ts --reporter=list
+      - name: Remove the local stack
+        if: always()
+        run: |
+          if [ -d "$STACK_DIR/supabase" ]; then supabase stop --workdir "$STACK_DIR" --no-backup > /dev/null 2>&1 || echo "::warning::supabase stop failed"; fi
+          rm -f "$CI_ENV_FILE"
