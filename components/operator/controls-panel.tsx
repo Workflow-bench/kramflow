@@ -49,10 +49,14 @@ const FAILURE_MESSAGE: Record<string, string> = {
 
 type ConfirmKind = "start" | "finish" | "takeover" | "skip" | "cut" | null;
 
+// Opaque, so warnings that scroll underneath never show through; a rule above it so the edge reads as a boundary. em, not px: it follows the browser's text size like the page's other breakpoints.
+const PINNED_TRANSPORT = "[@media(min-height:46em)]:sticky [@media(min-height:46em)]:bottom-0 [@media(min-height:46em)]:z-10 [@media(min-height:46em)]:bg-background [@media(min-height:46em)]:border-t [@media(min-height:46em)]:border-line-soft [@media(min-height:46em)]:pt-3 [@media(min-height:46em)]:pb-3";
+
 export function ControlsPanel({
   session,
   broadcastAction,
   hideSecondaryTools = false,
+  pinTransport = false,
 }: {
   session: Session;
   /** Tells other connected /operator tabs what just happened here — see
@@ -64,6 +68,10 @@ export function ControlsPanel({
    *  — see operator/page.tsx's mobile ordering comment for why. Desktop/
    *  tablet never pass this, so their layout is unchanged. */
   hideSecondaryTools?: boolean;
+  /** KF-01 (stacked warnings): in the column layouts (desktop, tablet) keep the transport pinned to the bottom of the visible column when the warnings above it are
+   *  long. The warnings stay in the page, at full size, above the pinned block; scroll up to read them. Off below the tablet breakpoint (the whole page scrolls
+   *  there), and off when the window is shorter than 46em, where a pinned block would take too much of the column. */
+  pinTransport?: boolean;
 }) {
   const { state, start, next, previous, finish, togglePause, skipCue, cutCue, claimControl, releaseControl, renewControl, handoffControl } =
     useEventStore();
@@ -190,6 +198,29 @@ export function ControlsPanel({
     hadControlRef.current = iHaveControl;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [iHaveControl]);
+
+  // KF-01 (stacked warnings): while the transport is pinned to the bottom of the column, a warning that keyboard focus or a link scrolls "into view" must not land under it.
+  // scroll-padding-bottom on the scroller (the nearest scrolling ancestor, else the page) equals the pinned block's real height, so the browser treats that strip as not visible.
+  const transportRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const block = transportRef.current;
+    if (!pinTransport || !block) return;
+    let scroller: HTMLElement | null = block.parentElement;
+    while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+    const target = scroller ?? document.documentElement;
+    // A sticky element's bottom offset is measured from the scroller's padding edge inward, so the column's own bottom padding would leave a strip under the block where warnings show through.
+    // Pull the block down by that padding so it sits flush with the visible bottom of the column.
+    const apply = () => {
+      const sticky = getComputedStyle(block).position === "sticky";
+      block.style.bottom = sticky && scroller ? `-${getComputedStyle(scroller).paddingBottom}` : "";
+      target.style.scrollPaddingBottom = sticky ? `${block.offsetHeight}px` : "";
+    };
+    apply();
+    const ro = new ResizeObserver(apply);
+    ro.observe(block);
+    window.addEventListener("resize", apply);
+    return () => { ro.disconnect(); window.removeEventListener("resize", apply); target.style.scrollPaddingBottom = ""; block.style.bottom = ""; };
+  }, [pinTransport]);
 
   const SEQUENCING_KINDS = new Set(["next", "previous", "hold", "start", "finish", "skip", "cut"]);
 
@@ -418,7 +449,7 @@ export function ControlsPanel({
 
         <UnresolvedCommands />
         <PartialCutNotice sessionId={session.id} />
-        <div className="flex flex-col gap-3">
+        <div className={cn("flex flex-col gap-3", pinTransport && PINNED_TRANSPORT)} ref={transportRef} data-transport-block data-transport-pinned={pinTransport ? "true" : undefined}>
           {/* Ownership is explained once, by ControlLeaseStatus directly
               above. Next drops from primary to secondary emphasis while the
               lease isn't ours; any transport click still routes to the

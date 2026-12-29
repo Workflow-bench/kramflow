@@ -247,7 +247,7 @@ function OperatorGrid({
 
   const controls = (
     <div className="min-w-0 xl:min-h-0 xl:flex-1 px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] xl:px-[min(2rem,2.5vw)] py-6 xl:py-8 xl:overflow-y-auto">
-      <ControlsPanel session={session} broadcastAction={broadcastAction} />
+      <ControlsPanel session={session} broadcastAction={broadcastAction} pinTransport={isDesktopLayout} />
     </div>
   );
 
@@ -285,7 +285,7 @@ function OperatorGrid({
         </div>
         <div className="border-l border-line-soft flex min-w-0 flex-col">
           <div className="px-4 pt-3 pb-4">
-            <ControlsPanel session={session} broadcastAction={broadcastAction} hideSecondaryTools />
+            <ControlsPanel session={session} broadcastAction={broadcastAction} hideSecondaryTools pinTransport />
           </div>
           <div className="border-t border-line-soft px-4 py-5">
             <ControlsSecondaryTools session={session} />
@@ -332,7 +332,7 @@ function OperatorGrid({
             <LiveDetailsPanel session={session} compact />
           </div>
           <div className="px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] pb-2">
-            <ControlsPanel session={session} broadcastAction={broadcastAction} hideSecondaryTools />
+            <ControlsPanel session={session} broadcastAction={broadcastAction} hideSecondaryTools pinTransport />
           </div>
           <div className="border-t border-line-soft px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] py-5">
             <LiveRunPosition session={session} />
