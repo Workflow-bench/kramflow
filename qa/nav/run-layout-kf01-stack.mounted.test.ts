@@ -51,14 +51,23 @@ async function enlarge(page: Page, font: number) {
   await cdp.send("Page.setFontSizes" as never, { fontSizes: { standard: font, fixed: 13 } } as never);
   await page.reload(); await page.locator("[data-shell-header]").waitFor(); await page.waitForTimeout(900);
 }
+/** Keep this device's lease fresh. The scripted outside world never answers the background renewals (they sit in the call list), so on a slow runner a long test would otherwise outlive the 30 s lease and the next press would ask for control instead of sending a command. */
+async function freshen(page: Page) {
+  await page.evaluate(`window.__h.push({ controller_id: '${ME}', controller_claimed_at: '${iso()}' }); window.__h.setAuthority(${JSON.stringify(mine().authority)})`);
+}
+/** The calls that are commands from the buttons (Hold, Next): the background lease renewals are in the same list and must not be counted or rejected as presses. */
+const PRESSES = "window.__h.calls().map((c, i) => ({ i, a: c.body && c.body.action })).filter((c) => c.a === 'togglePause' || c.a === 'next')";
 /** Make `n` commands whose outcome is unknown: press, then lose the answer. Alternates Hold and Next; none is applied, so the show does not move. */
+async function press(page: Page, i: number) {
+  await freshen(page);
+  await page.getByRole("button", { name: i % 2 === 0 ? /Hold/ : /Next cue/ }).first().click({ timeout: 8000 });
+  await expect.poll(async () => (await page.evaluate(PRESSES) as { i: number }[]).length, { message: `press ${i + 1} reached the server` }).toBe(i + 1);
+  const calls = await page.evaluate(PRESSES) as { i: number }[];
+  await page.evaluate(`window.__h.reject(${calls[calls.length - 1].i})`);
+  await expect(page.locator("[data-unresolved-command]")).toHaveCount(i + 1);
+}
 async function loseCommands(page: Page, n: number) {
-  for (let i = 0; i < n; i++) {
-    await page.getByRole("button", { name: i % 2 === 0 ? /Hold/ : /Next cue/ }).first().click();
-    await expect.poll(async () => page.evaluate("window.__h.calls().length")).toBe(i + 1);
-    await page.evaluate(`window.__h.reject(${i})`);
-    await expect(page.locator("[data-unresolved-command]")).toHaveCount(i + 1);
-  }
+  for (let i = 0; i < n; i++) await press(page, i);
   // The "Not sure that went through" toasts are transient and sit top right; measure once they are gone so they cannot stand in for a covered control.
   await expect(page.locator("[data-toast-region] > *")).toHaveCount(0, { timeout: 20_000 });
 }
@@ -260,10 +269,7 @@ async function toastReport(page: Page) {
 /** Lose `n` commands without waiting for the toasts to clear (loseCommands waits; this one is watched). */
 async function loseCommandsWatched(page: Page, n: number) {
   for (let i = 0; i < n; i++) {
-    await page.getByRole("button", { name: i % 2 === 0 ? /Hold/ : /Next cue/ }).first().click({ timeout: 8000 });
-    await expect.poll(async () => page.evaluate("window.__h.calls().length")).toBe(i + 1);
-    await page.evaluate(`window.__h.reject(${i})`);
-    await expect(page.locator("[data-unresolved-command]")).toHaveCount(i + 1);
+    await press(page, i);
     await page.waitForTimeout(250);
   }
 }
