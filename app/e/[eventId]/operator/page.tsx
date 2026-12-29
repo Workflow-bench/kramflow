@@ -41,10 +41,13 @@ export default function OperatorPage() {
   const toast = useToast();
   const { count: operatorCount, operators, lastAction, broadcastAction } = useOperatorPresence(status === "unlocked");
   const connectionStatus = useConnectionStatus();
-  // Matches the grid's own `xl:` breakpoint (1280px) exactly — see
-  // OperatorGrid below for why this needs to be a real DOM reorder rather
+  // Matches the grid's own `xl:` breakpoint exactly (Tailwind 4: 80rem) — see
+  // KF-02: these are em, not px, on purpose. A media query in em follows the browser's DEFAULT text size, the same way Tailwind's rem breakpoints do. With text enlarged to 150% or 200% the viewport is still 1024 px wide, but
+  // the three-column grid and its rem-based column minimums no longer fit (the page measured 1184 px wide at 200%); the layout must then fall back to the stacked one, exactly as the CSS classes already do. In px the script
+  // kept choosing the grid while the CSS had already dropped its scrolling classes, so the Program list painted over Live Now. At the default text size 80em is 1280 px, 64em is 1024 px and 48.75em is 780 px, as before.
+  // See also OperatorGrid below for why this needs to be a real DOM reorder rather
   // than a CSS-only one.
-  const isDesktopLayout = useMediaQuery("(min-width: 1280px)");
+  const isDesktopLayout = useMediaQuery("(min-width: 80em)");
   // A real 2-column master-detail at tablet width (1024-1279px), not a
   // third stop on the same desktop/mobile spectrum — the 2026-09-01
   // design-system audit's #1 ranked finding: the earlier mobile fix below
@@ -53,7 +56,7 @@ export default function OperatorPage() {
   // "rundown buried under Live/Controls/Jump/Alert/Broadcast/Activity."
   // Neither strict order works in one column; 1024px has room for both to
   // be on screen at once, so this stops being a stacking-order tradeoff.
-  const isTabletLayout = useMediaQuery("(min-width: 1024px)") && !isDesktopLayout;
+  const isTabletLayout = useMediaQuery("(min-width: 64em)") && !isDesktopLayout;
   // Called unconditionally (not just when isDesktopLayout) so the same
   // instance backs both the header's Layout menu below and OperatorGrid's
   // resizable columns further down — two separate hook calls would each
@@ -209,7 +212,7 @@ function OperatorGrid({
   // Short laptop/tablet windows (1024x600, 1200x750): the single 380px right pane stacked Live Now ABOVE the controls, which put
   // Take Control, Next and Previous/Hold at 619, 713 and 769px at 1024x600 (live audit NAV-05). Below this height the same panes sit
   // side by side instead (see the short-tablet branch below), so the command group starts at the top of its own column.
-  const isShortWindow = useMediaQuery("(max-height: 780px)");
+  const isShortWindow = useMediaQuery("(max-height: 48.75em)");
   const program = (
     <div className="min-w-0 xl:min-h-0 xl:overflow-y-auto px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] xl:px-[min(3rem,3.75vw)] py-6 xl:py-8">
       <div className="flex items-center justify-between gap-4">

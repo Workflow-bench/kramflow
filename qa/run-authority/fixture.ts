@@ -1,10 +1,10 @@
 // In-page fixture world for the Run controls. See entry.tsx.
 type Row = Record<string, unknown>;
 const w = window as unknown as Record<string, unknown>;
-export const cfg = (w.__cfg ?? {}) as { role?: string; row?: Row; authority?: Row | null; log?: Row[]; skewMs?: number; time?: "ok" | "fail" | "hang"; queueAuthority?: boolean; runId?: string | null; runs?: "ok" | "fail"; runLog?: Row[] | "disabled" | "fail"; readiness?: Row };
+export const cfg = (w.__cfg ?? {}) as { cueTitle?: string; role?: string; row?: Row; authority?: Row | null; log?: Row[]; skewMs?: number; time?: "ok" | "fail" | "hang"; queueAuthority?: boolean; runId?: string | null; runs?: "ok" | "fail"; runLog?: Row[] | "disabled" | "fail"; readiness?: Row };
 w.__broadcasts = [];
 
-const item = (n: number) => ({ id: `p${n}`, order: n, type: "item", title: `Cue ${n}`, kicker: null, itemCode: null, presenter: null, presenterRequirement: null, presenterContact: null, sectionLabel: null, partitionId: null, scheduledStart: null, scheduledEnd: null, timeIsComputed: false, durationMinutes: 10, audio: { mic: false, track: false }, video: { sidescreen: "none", backdrop: false, pptSide: false }, lights: { hall: null, stage: null }, cameraAngle: null, props: null, curtains: null, stageNotes: null, team: null, notes: null, status: "confirmed", colorTag: null, auditoriumId: null });
+const item = (n: number) => ({ id: `p${n}`, order: n, type: "item", title: cfg.cueTitle ? `${cfg.cueTitle} ${n}` : `Cue ${n}`, kicker: null, itemCode: null, presenter: null, presenterRequirement: null, presenterContact: null, sectionLabel: null, partitionId: null, scheduledStart: null, scheduledEnd: null, timeIsComputed: false, durationMinutes: 10, audio: { mic: false, track: false }, video: { sidescreen: "none", backdrop: false, pptSide: false }, lights: { hall: null, stage: null }, cameraAngle: null, props: null, curtains: null, stageNotes: null, team: null, notes: null, status: "confirmed", colorTag: null, auditoriumId: null });
 /** The one session both the Run controls and Remote use. */
 export const sessions = [{ id: "session-a", sheetName: "a", eventName: "E", dayLabel: "Day 1", sessionLabel: "Morning", partitions: [], items: [1, 2, 3, 4].map(item) }];
 

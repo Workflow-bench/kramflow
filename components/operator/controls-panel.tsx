@@ -418,47 +418,6 @@ export function ControlsPanel({
 
         <UnresolvedCommands />
         <PartialCutNotice sessionId={session.id} />
-        {evidence === "not-saved" && (
-          <p role="status" data-execution-evidence="not-saved" className="rounded-control border border-status-orange/30 bg-status-orange/10 px-3 py-2 text-console-meta text-status-orange">
-            Accepted: the show moved. But the record of that action was NOT saved, so the run log has a gap here.
-          </p>
-        )}
-        {evidence === "pending" && (
-          <p role="status" data-execution-evidence="pending" className="px-1 text-console-meta text-muted-2">
-            Accepted. Its record is still being written.
-          </p>
-        )}
-        {evidence === "not-installed" && (
-          <p role="status" data-execution-evidence="not-installed" className="px-1 text-console-meta text-muted-2">
-            Accepted. This database keeps no execution log, so these actions are not being recorded.
-          </p>
-        )}
-
-        {currentOrder !== null && <RunBasisCard />}
-
-        {/* "IS THIS SESSION READY TO GO LIVE?" — a pre-show question,
-            answered once here and never again once the session has
-            actually started (currentOrder !== null): re-flagging "the cue
-            sheet is empty" mid-show would be noise, since by definition
-            it isn't anymore. See lib/readiness.ts for what's checked and
-            why collaborator access is deliberately not one of them. */}
-        {currentOrder === null && <SessionReadiness session={session} registry={engine.registry} />}
-        <ShowNeedsStrip />
-        {currentOrder === null && session.items.length > 0 && <AiReadinessReview sessionId={session.id} />}
-
-        {/* "IS THE SYSTEM HEALTHY?" — a question this screen had no answer
-            to at all before (an operator had to leave Console for Displays
-            or Broadcast Center to find out). Reuses TargetHealthSummary
-            exactly as Broadcast Center's own pre-send check does, with
-            target={{kind:"all"}} standing in for "the whole fleet" — same
-            matching/health logic, not a second implementation. Skipped
-            entirely (not even an empty state) when nothing has registered
-            yet — that's the normal pre-show state, not something worth a
-            dashed-box callout in a dense controls column. */}
-        {Object.keys(engine.registry).length > 0 && (
-          <TargetHealthSummary target={{ kind: "all" }} registry={engine.registry} groups={engine.groups} />
-        )}
-
         <div className="flex flex-col gap-3">
           {/* Ownership is explained once, by ControlLeaseStatus directly
               above. Next drops from primary to secondary emphasis while the
@@ -565,6 +524,51 @@ export function ControlsPanel({
             </>
           )}
         </div>
+
+        {/* KF-01: the transport (Take Control / Next / Previous / Hold) comes BEFORE the explanatory cards. On a laptop the Controls column is its own scroller that opens at the top, and
+            the run-basis card, readiness and health summaries used to sit above the buttons and push Hold below the visible area on every load. Nothing was removed or shortened: the
+            same cards follow, in the same order, directly below the buttons; the authority strip, degraded banner, unresolved commands and partial-cut notice still come first because
+            they decide whether the buttons can be used. */}
+        {evidence === "not-saved" && (
+          <p role="status" data-execution-evidence="not-saved" className="rounded-control border border-status-orange/30 bg-status-orange/10 px-3 py-2 text-console-meta text-status-orange">
+            Accepted: the show moved. But the record of that action was NOT saved, so the run log has a gap here.
+          </p>
+        )}
+        {evidence === "pending" && (
+          <p role="status" data-execution-evidence="pending" className="px-1 text-console-meta text-muted-2">
+            Accepted. Its record is still being written.
+          </p>
+        )}
+        {evidence === "not-installed" && (
+          <p role="status" data-execution-evidence="not-installed" className="px-1 text-console-meta text-muted-2">
+            Accepted. This database keeps no execution log, so these actions are not being recorded.
+          </p>
+        )}
+
+        {currentOrder !== null && <RunBasisCard />}
+
+        {/* "IS THIS SESSION READY TO GO LIVE?" — a pre-show question,
+            answered once here and never again once the session has
+            actually started (currentOrder !== null): re-flagging "the cue
+            sheet is empty" mid-show would be noise, since by definition
+            it isn't anymore. See lib/readiness.ts for what's checked and
+            why collaborator access is deliberately not one of them. */}
+        {currentOrder === null && <SessionReadiness session={session} registry={engine.registry} />}
+        <ShowNeedsStrip />
+        {currentOrder === null && session.items.length > 0 && <AiReadinessReview sessionId={session.id} />}
+
+        {/* "IS THE SYSTEM HEALTHY?" — a question this screen had no answer
+            to at all before (an operator had to leave Console for Displays
+            or Broadcast Center to find out). Reuses TargetHealthSummary
+            exactly as Broadcast Center's own pre-send check does, with
+            target={{kind:"all"}} standing in for "the whole fleet" — same
+            matching/health logic, not a second implementation. Skipped
+            entirely (not even an empty state) when nothing has registered
+            yet — that's the normal pre-show state, not something worth a
+            dashed-box callout in a dense controls column. */}
+        {Object.keys(engine.registry).length > 0 && (
+          <TargetHealthSummary target={{ kind: "all" }} registry={engine.registry} groups={engine.groups} />
+        )}
       </div>
 
       {!hideSecondaryTools && (
