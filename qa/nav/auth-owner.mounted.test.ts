@@ -277,4 +277,107 @@ describe("KF-17: sign-out and the work kept on this device (real provider)", () 
     await expect.poll(async () => (await nets(p)).length).toBe(1); await expect(confirmDlg(p)).toHaveCount(0);
     await p.context().close();
   });
+  it("(1) work held only on the page is counted WITH the stored work, each item once: the same draft in both is one draft; page-only work is named as lost", async (ctx) => {
+    SKIP(ctx);
+    const p = await open(); await seedWork(p, A);
+    // The page holds the same draft that is stored (one draft), the same queued note (one note), and one draft the device could not keep.
+    await p.evaluate(([qid]) => { (window as any).__live = [{ id: "draft:event-1:comment", state: "draft" }, { id: `note:${qid}`, state: "queued" }, { id: "draft:event-1:task", state: "draft", memoryOnly: true }]; }, [QID]);
+    await act(p, "lock", "K");
+    const dlg = confirmDlg(p);
+    await expect(dlg).toContainText("1 unsent draft on this device.");
+    await expect(dlg).toContainText("1 unsent draft exists only on this page: this device could not keep it, so signing out loses it for good.");
+    await expect(dlg).toContainText("1 note is waiting to send.");
+    await expect(dlg).not.toContainText("2 notes");
+    await expect(dlg).not.toContainText("2 unsent drafts");
+    await dlg.getByRole("button", { name: "Keep editing" }).click();
+    expect((await nets(p)).length).toBe(0);
+    await p.context().close();
+  });
+  it("(2) storage that cannot be read: the question says so (never 'nothing'), page-only work is still counted, Keep editing sends and removes nothing", async (ctx) => {
+    SKIP(ctx);
+    const p = await open(); await seedWork(p, A);
+    const all = await stored(p);
+    await p.evaluate(() => { (window as any).__live = [{ id: "draft:event-1:comment", state: "draft", memoryOnly: true }]; (window as any).__lsDesc = Object.getOwnPropertyDescriptor(window, "localStorage"); Object.defineProperty(window, "localStorage", { configurable: true, get() { throw new DOMException("Access is denied for this document.", "SecurityError"); } }); });
+    await act(p, "lock", "K");
+    const dlg = confirmDlg(p);
+    await expect(dlg).toBeVisible();
+    await expect(dlg).toContainText("would not say what, if anything, this device keeps for this account");
+    await expect(dlg).toContainText("cannot be counted");
+    await expect(dlg).toContainText("1 unsent draft exists only on this page");
+    await expect(dlg).not.toContainText(/no unsent|nothing (is )?(kept|saved|unsent)/i);
+    await dlg.getByRole("button", { name: "Keep editing" }).click();
+    await expect.poll(() => result(p, "K")).toBe(true);
+    expect((await nets(p)).length).toBe(0);
+    await p.evaluate(() => { Object.defineProperty(window, "localStorage", (window as any).__lsDesc); });
+    expect(await stored(p)).toEqual(all);
+    await p.context().close();
+  });
+  it("(2b) storage that cannot be read with NOTHING on any page is still a question, not a silent sign-out", async (ctx) => {
+    SKIP(ctx);
+    const p = await open();
+    await p.evaluate(() => { Object.defineProperty(window, "localStorage", { configurable: true, get() { throw new DOMException("denied", "SecurityError"); } }); });
+    await act(p, "lock", "K");
+    await expect(confirmDlg(p)).toContainText("would not say what, if anything");
+    expect((await nets(p)).length).toBe(0);
+    await confirmDlg(p).getByRole("button", { name: "Keep editing" }).click();
+    await p.context().close();
+  });
+  it("(4a) newer work stored while the sign-out is pending goes with the confirmed discard, and stays when the sign-out is refused; nothing is written after", async (ctx) => {
+    SKIP(ctx);
+    for (const how of ["confirm", "refuse"] as const) {
+      const p = await open(); await seedWork(p, A);
+      await p.evaluate(([k]) => localStorage.setItem(k, JSON.stringify({ v: 1, savedAt: Date.now(), data: { body: "B's" } })), [DRAFT(B)]);
+      await act(p, "lock", "K"); await confirmDlg(p).getByRole("button", { name: "Discard local work and sign out" }).click();
+      await expect.poll(async () => (await nets(p)).length).toBe(1);
+      await p.evaluate(([k]) => localStorage.setItem(k, JSON.stringify({ v: 1, savedAt: Date.now(), data: { body: "typed while pending" } })), [DRAFT(A, "event-9")]);
+      if (how === "confirm") { await X(p, "ack", 0); expect(await away(p)).toBe(true); expect(await stored(p)).toEqual([DRAFT(B)]); }
+      else { await X(p, "respond", 0, 500, { ok: false }); await expect.poll(() => result(p, "K")).toBe(false); expect(await stored(p)).toContain(DRAFT(A, "event-9")); expect(await stored(p)).toContain(DRAFT(A)); }
+      await p.context().close();
+    }
+  });
+  it("(4b) the account changes before the acknowledgement arrives: the old completion applies nothing, erases nothing of the new account, and does not navigate", async (ctx) => {
+    SKIP(ctx);
+    const p = await open(); await seedWork(p, A);
+    await p.evaluate(([k]) => localStorage.setItem(k, JSON.stringify({ v: 1, savedAt: Date.now(), data: { body: "B's own work" } })), [DRAFT(B)]);
+    await act(p, "lock", "K"); await confirmDlg(p).getByRole("button", { name: "Discard local work and sign out" }).click();
+    await expect.poll(async () => (await nets(p)).length).toBe(1);
+    const all = await stored(p);
+    await emit(p, "SIGNED_IN", B, "sess-b1"); // another tab signed in as B while A's request was out
+    await expect(ident(p)).toHaveText(B);
+    await X(p, "ack", 0); // A's old acknowledgement now arrives
+    expect(await stays(p)).toBe(true);
+    await expect(ident(p)).toHaveText(B);
+    expect(await stored(p), "nothing of B was erased, and A's work was not discarded under B").toEqual(all);
+    await p.context().close();
+  });
+  it("(6) storage that refuses the removal after a CONFIRMED sign-out: the person is told, in words, what is left; the page then leaves", async (ctx) => {
+    SKIP(ctx);
+    const p = await open(); await seedWork(p, A);
+    await act(p, "lock", "K"); await confirmDlg(p).getByRole("button", { name: "Discard local work and sign out" }).click();
+    await expect.poll(async () => (await nets(p)).length).toBe(1);
+    await p.evaluate(() => { const orig = Storage.prototype.removeItem; Storage.prototype.removeItem = function (k: string) { if (String(k).includes(":comment")) throw new DOMException("quota", "QuotaExceededError"); return orig.call(this, k); }; });
+    await X(p, "ack", 0);
+    const notice = p.getByRole("alertdialog").filter({ hasText: "Signed out, but some work is still on this device" });
+    await expect(notice).toBeVisible();
+    await expect(notice).toContainText("could not remove all of this account's unsent work");
+    await expect(notice).toContainText("not shown to anyone who signs in here");
+    expect(await stays(p), "the page waits until the person has read it").toBe(true);
+    await notice.getByRole("button", { name: "OK" }).click();
+    expect(await away(p)).toBe(true);
+    await p.context().close();
+  });
+  it("(6b) a lost acknowledgement leaves the work, and a session that then turns out to be over (expiry) shows no identity and still discards nothing", async (ctx) => {
+    SKIP(ctx);
+    const p = await open(); await seedWork(p, A, "unknown");
+    const all = await stored(p);
+    await act(p, "lock", "K"); await confirmDlg(p).getByRole("button", { name: "Discard local work and sign out" }).click();
+    await expect.poll(async () => (await nets(p)).length).toBe(1);
+    await X(p, "lose", 0);
+    await expect.poll(() => result(p, "K")).toBe(false);
+    expect(await stored(p)).toEqual(all);
+    await p.evaluate(() => (window as any).__sb.signedOut()); // the session was in fact over
+    await expect(ident(p)).toHaveText("none");
+    expect(await stored(p), "retained, not discarded: the person never got to choose it").toEqual(all);
+    await p.context().close();
+  });
 });

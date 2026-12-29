@@ -139,7 +139,9 @@ test.describe("Sign-out and the work kept on this device (KF-17)", () => {
     await page.route("**/api/auth/logout", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ ok: false }) }));
     await startSignOut(page);
     await question(page).getByRole("button", { name: "Discard local work and sign out" }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "Couldn't confirm the sign-out" })).toBeVisible();
+    // The question closed the menu, so the failure is said where it stays on screen (a toast), and says nothing was discarded.
+    await expect(page.getByText("Couldn't confirm the sign-out", { exact: false }).first()).toBeVisible();
+    await expect(page.getByText("Nothing was discarded", { exact: false }).first()).toBeVisible();
     await page.unroute("**/api/auth/logout");
 
     expect(logouts.length, "exactly one request was attempted").toBe(1);
@@ -187,6 +189,79 @@ test.describe("Sign-out and the work kept on this device (KF-17)", () => {
     await expect(entries(one)).toHaveCount(0);
     await expect(one.getByLabel("Comment *")).toHaveValue("");
     expect(await hasOther(one)).toBe(true);
+    await context.close();
+  });
+
+  test("a lost acknowledgement is an unknown outcome: nothing is discarded, the work and the page stay, and the person is told (CONTROLLED TRANSPORT: the request is aborted with page.route)", async ({ browser }) => {
+    const context = await browser.newContext();
+    const dispatched: string[] = [], logouts: string[] = [];
+    const { page, eventId } = await withWork(context, dispatched, logouts);
+    const before = await mine(page);
+    await page.route("**/api/auth/logout", (route) => route.abort("failed"));
+    await startSignOut(page);
+    await question(page).getByRole("button", { name: "Discard local work and sign out" }).click();
+    await expect(page.getByText("Couldn't confirm the sign-out", { exact: false }).first()).toBeVisible();
+    await page.unroute("**/api/auth/logout");
+    expect(await mine(page)).toEqual(before);
+    await expect(entries(page).filter({ hasText: Q })).toHaveAttribute("data-state", "queued");
+    await expect(page.getByLabel("Comment *")).toHaveValue(D);
+    expect(page.url()).toContain(`/e/${eventId}/`);
+    expect(dispatched, "no note was sent").toHaveLength(0);
+    await context.close();
+  });
+
+  test("a session that ends by itself (expiry) discards nothing, keeps the work out of sight while signed out, and the same account gets it back after signing in again", async ({ browser }) => {
+    const context = await browser.newContext();
+    const dispatched: string[] = [], logouts: string[] = [];
+    const { page, eventId } = await withWork(context, dispatched, logouts);
+    const before = await mine(page);
+    expect(before.length).toBeGreaterThan(0);
+
+    await context.clearCookies(); // the session is simply gone, as after an expiry; nobody chose anything
+    await page.goto("/dashboard");
+    await page.waitForURL(/\/login/, { timeout: 30_000 });
+    const text = await page.locator("body").innerText();
+    expect(text).not.toContain(D);
+    expect(text).not.toContain(Q);
+    expect(await page.locator("input, textarea").evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value).join(" "))).not.toContain(D);
+    expect(await mine(page), "an expired session discards nothing").toEqual(before);
+    expect(await hasOther(page)).toBe(true);
+
+    await signIn(page); // the same account
+    await openCoordinate(page, eventId);
+    await expect(entries(page).filter({ hasText: Q })).toHaveAttribute("data-state", "queued", { timeout: 30_000 });
+    await expect(page.getByLabel("Comment *")).toHaveValue(D);
+    expect(dispatched, "nothing was sent while signed out or on returning").toHaveLength(0);
+    await context.close();
+  });
+
+  test("storage that cannot be read: the question says it cannot count, still counts the draft only this page holds, and Keep editing keeps the text", async ({ browser }) => {
+    const context = await browser.newContext();
+    const dispatched: string[] = [], logouts: string[] = [];
+    const page = await context.newPage();
+    page.on("request", (r) => { const u = new URL(r.url()); if (r.method() === "POST" && u.pathname === "/api/auth/logout") logouts.push(u.pathname); if (r.method() === "POST" && RECORDS_POST.test(u.pathname)) dispatched.push(""); });
+    await signIn(page);
+    const eventId = await createEvent(page, `E2E KF17 STORAGE ${Date.now()}`);
+    created.push(eventId);
+    const target = await makeTarget(page, eventId);
+    dispatched.length = 0;
+    await openCoordinate(page, eventId);
+    await page.evaluate(() => { (window as unknown as { __ls: PropertyDescriptor | undefined }).__ls = Object.getOwnPropertyDescriptor(window, "localStorage"); Object.defineProperty(window, "localStorage", { configurable: true, get() { throw new DOMException("Access is denied for this document.", "SecurityError"); } }); });
+    await page.getByLabel("About").selectOption("record");
+    await page.getByLabel("Target *").fill(target);
+    await page.getByLabel("Comment *").fill(D);
+    await startSignOut(page);
+    const q = page.getByRole("alertdialog").filter({ hasText: "Sign out and discard local work?" });
+    await expect(q).toContainText("would not say what, if anything, this device keeps");
+    await expect(q).toContainText("only on this page");
+    await expect(q).toContainText("cannot be counted");
+    expect(logouts, "nothing is sent before the person decides").toHaveLength(0);
+    await q.getByRole("button", { name: "Keep editing" }).click();
+    await expect(q).toHaveCount(0);
+    await expect(page.getByLabel("Comment *")).toHaveValue(D);
+    expect(logouts).toHaveLength(0);
+    expect(dispatched).toHaveLength(0);
+    await page.evaluate(() => { const d = (window as unknown as { __ls: PropertyDescriptor | undefined }).__ls; if (d) Object.defineProperty(window, "localStorage", d); });
     await context.close();
   });
 });

@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { MutationScope, MutationNotices, useAttempt, useCreateMutations, useMutations } from "@/components/cue-sheet/mutation-context";
-import { clearDrafts, discardGeneration, draftEpoch, purgeDraftsFor, readDraft, writeDraft } from "@/lib/private-drafts";
+import { clearDrafts, discardGeneration, draftEpoch, hasContent, purgeDraftsFor, readDraft, registerLiveWork, writeDraft, type WorkItem } from "@/lib/private-drafts";
 import { deliverable, docToStorage, emptyDoc, enqueue, isQueueKind, markSending, mergeDocs, onNoAnswer, onRefused, parseDoc, prune, recoverInterrupted, remove as removeEntry, stateWords, type QueueDoc, type QueueEntry } from "@/lib/queue/note-queue";
 import { heldLockNames, locksAvailable, sendLockName, withSendLock } from "@/lib/queue/send-lock";
 import { adoptDoc, mutateDoc, queueLockName, type DocIO } from "@/lib/queue/shared-store";
@@ -144,11 +144,32 @@ function RecordsInner({ eventId, identity, initialKind, target }: { eventId: str
   useEffect(() => { guard.current.trusted = access; }, [access]); // ownership of the queue and drafts follows the person's access to the event, not the transient load of one kind
   useEffect(() => { const g = guard.current; g.alive = true; return () => { g.alive = false; }; }, []);
   const owns = () => guard.current.alive && guard.current.trusted && getSessionUserId() === identity && draftEpoch() === guard.current.epoch && discardGeneration(identity) === guard.current.gen;
-  const putDraft = (k: string, data: Record<string, unknown>) => owns() && writeDraft(eventId, k, data, true, identity);
+  // `held`: for each typed draft, whether the device could NOT keep the latest text (storage denied or full, access not shown yet, or the account's work was discarded): that text exists on this page only, and the sign-out question says so (KF-17).
+  const heldOnPage = useRef(new Map<string, boolean>());
+  const putDraft = (k: string, data: Record<string, unknown>) => {
+    const ok = owns() && writeDraft(eventId, k, data, true, identity, owns); // owns() again right after the write: a discard that began meanwhile removes what was just written
+    if (k !== "queue") { if (hasContent(data)) heldOnPage.current.set(k, !ok); else heldOnPage.current.delete(k); }
+    return ok;
+  };
   const readDoc = (): QueueDoc => parseDoc(readDraft(eventId, "queue", true));
   const writeDoc = (d: QueueDoc): boolean => putDraft("queue", docToStorage(d));
   const io: DocIO = { read: readDoc, write: writeDoc };
   const qlock = queueLockName(identity, eventId);
+  // KF-17: what this view holds in memory, for the sign-out question. It adds only what the device does NOT hold; the same draft or note kept on the device has the same id and is counted once.
+  const liveItems = useRef<() => WorkItem[]>(() => []);
+  useEffect(() => { liveItems.current = () => {
+    if (!guard.current.alive || getSessionUserId() !== identity) return [];
+    const out: WorkItem[] = [];
+    if (hasContent(form)) out.push({ id: `draft:${eventId}:${dk}`, state: "draft", memoryOnly: heldOnPage.current.get(dk) === true });
+    const stored = new Set(readDoc().entries.map((e) => e.id.toLowerCase()));
+    for (const e of docRef.current.entries) {
+      if (e.data === null) continue;
+      const id = e.id.toLowerCase();
+      out.push({ id: `note:${id}`, state: inflight.current.has(e.id) ? "sending" : e.state === "sending" ? "sending" : e.state === "unknown" ? "unknown" : "queued", memoryOnly: !stored.has(id) });
+    }
+    return out;
+  }; });
+  useEffect(() => registerLiveWork(() => liveItems.current()), []);
   /** The freshest queue to READ: what storage holds now (another tab may have changed it) merged with what this tab holds. Reads only; every change goes through commitQueue / saveQueue. */
   const freshDoc = (): QueueDoc => mergeDocs(docRef.current, readDoc());
   /** What this tab shows only ever grows in knowledge: it is always merged with what it already held, never replaced by an older copy. */

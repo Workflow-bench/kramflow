@@ -121,11 +121,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!applied) return false;
     trace("provider:controller-applied");
     // KF-17: only a CONFIRMED sign-out the person chose with the work in view removes that ONE account's local work (every event, every tab). An unconfirmed one returned above and removed nothing.
-    if (discardFor) discardLocalWork(discardFor);
+    // Removal is scoped to the account that was signed in when the sign-out was DISPATCHED (never to whoever is signed in now), and an answer that belongs to a former owner returned above and removed nothing.
+    const discard = discardFor ? discardLocalWork(discardFor) : null;
     identitySeq.current += 1;
     setIdentity(null);
     trace("provider:identity-cleared");
     clearReadinessCaches(); // what this device kept for offline use (essentials, the person's own call) goes with the session
+    if (discard && !discard.complete) {
+      // The server confirmed the sign-out, but some of the work could not be removed from this device: say so, then leave. Never report a discard that did not happen.
+      trace("provider:discard-incomplete");
+      void question.tell().then(() => { trace("provider:leaveToStart"); leaveToStart(); });
+      return true;
+    }
     trace("provider:leaveToStart");
     leaveToStart();
     return true;

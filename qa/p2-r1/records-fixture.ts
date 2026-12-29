@@ -1,7 +1,8 @@
 // In-page world for the Records screen (R1 F5/F6). The REAL RecordsView, mutation tracker, identity primitives and server record logic (createRecord/updateRecord/listRecords)
 // run here over the in-memory model in lib/test/readiness-fake-db.ts. Only the HTTP layer is replaced, by a disposable transport that can commit-then-lose an answer, never
 // deliver a request, stall a body, corrupt a 2xx, answer 5xx after committing, or delay. It is a model: no RLS, no locking, no real database or realtime.
-import { setSessionUserId } from "@/lib/auth/session-identity";
+import { getRawSessionUserId, setSessionUserId } from "@/lib/auth/session-identity";
+import { discardLocalWork, localWorkSummary } from "@/lib/private-drafts";
 import { makeReadinessFake } from "@/lib/test/readiness-fake-db";
 import { createRecord, listRecords, removeRecord, updateRecord } from "@/lib/server/ops-records";
 import { KIND_IDS, KINDS, type Kind } from "@/lib/domain/ops-records";
@@ -103,4 +104,8 @@ w.__h = {
   keys: () => Object.keys(localStorage).filter((k) => k.startsWith("kramflow")),
   storage: () => Object.fromEntries(Object.keys(localStorage).filter((k) => k.startsWith("kramflow")).map((k) => [k, localStorage.getItem(k)])),
   outstandingReads: () => readsOutstanding,
+  // KF-17: what the sign-out question would count for whoever is signed in now, and what a confirmed discard of one account does.
+  work: () => localWorkSummary(getRawSessionUserId()),
+  discard: (id: string) => discardLocalWork(id),
+  gen: (id: string) => localStorage.getItem(`kramflow-discard-gen:${id}`) ?? "0",
 };

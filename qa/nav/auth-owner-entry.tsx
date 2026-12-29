@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 // The harness replaces the module alias "@/components/auth/auth-context" with a stub; the REAL provider is imported by its relative path.
 import { AuthProvider, useAuth } from "../../components/auth/auth-context";
 import { registerWorkRisk, type WorkRisk } from "@/lib/nav/work-risk";
+import { registerLiveWork, type WorkItem } from "@/lib/private-drafts";
 
 const w = window as any;
 const b64 = (o: unknown) => btoa(JSON.stringify(o)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
@@ -35,6 +36,9 @@ w.__net = {
 let risk: WorkRisk = "none";
 registerWorkRisk("Test page", () => risk);
 w.__setRisk = (r: WorkRisk) => { risk = r; };
+// KF-17: work an open page holds in memory (the Records page registers the same kind of source).
+w.__live = [] as WorkItem[];
+registerLiveWork(() => w.__live);
 
 const results: Record<string, unknown> = {}; w.__results = results;
 function Probe() {
