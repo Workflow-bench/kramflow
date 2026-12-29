@@ -449,7 +449,7 @@ export function ControlsPanel({
 
         <UnresolvedCommands />
         <PartialCutNotice sessionId={session.id} />
-        <div className={cn("flex flex-col gap-3", pinTransport && PINNED_TRANSPORT)} ref={transportRef} data-transport-block data-transport-pinned={pinTransport ? "true" : undefined}>
+        <div className={cn("flex flex-col gap-3", pinTransport && PINNED_TRANSPORT)} ref={transportRef} data-transport-block data-critical-control data-transport-pinned={pinTransport ? "true" : undefined}>
           {/* Ownership is explained once, by ControlLeaseStatus directly
               above. Next drops from primary to secondary emphasis while the
               lease isn't ours; any transport click still routes to the

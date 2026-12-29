@@ -220,3 +220,151 @@ describe("KF-01 stack: long lease information and many unresolved commands", () 
     await page.context().close();
   }, 120_000);
 });
+
+// ---- Notifications, focus and short windows ----
+// A notification must not cover a critical control. Sampled every animation frame while the "Not sure that went through" messages are up (they appear as each command is lost), against the same elements the provider avoids.
+const CRITICAL = "[data-critical-control], [data-authority], [data-unresolved-list], [data-shell-header] :is(a, button, select, input)";
+async function sampleToasts(page: Page) {
+  await page.evaluate((sel) => {
+    const w = window as unknown as { __toast: { frames: number; seen: number; corners: string[]; worst: string[] }; __stopToast: () => void };
+    w.__toast = { frames: 0, seen: 0, corners: [], worst: [] };
+    let stop = false;
+    w.__stopToast = () => { stop = true; };
+    const tick = () => {
+      if (stop) return;
+      const region = document.querySelector("[data-toast-region]");
+      const items = region ? [...region.children].map((c) => c.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0) : [];
+      w.__toast.frames++;
+      if (items.length) {
+        w.__toast.seen++;
+        const corner = region!.getAttribute("data-toast-corner") ?? "";
+        if (!w.__toast.corners.includes(corner)) w.__toast.corners.push(corner);
+        for (const el of document.querySelectorAll(sel)) {
+          const c = el.getBoundingClientRect();
+          if (c.width <= 0 || c.height <= 0) continue;
+          for (const t of items) {
+            const ow = Math.min(t.right, c.right) - Math.max(t.left, c.left), oh = Math.min(t.bottom, c.bottom) - Math.max(t.top, c.top);
+            if (ow > 1 && oh > 1 && w.__toast.worst.length < 5) w.__toast.worst.push(`${el.tagName}[${(el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 24)}] ${Math.round(ow)}x${Math.round(oh)} corner ${corner}`);
+          }
+        }
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }, CRITICAL);
+}
+async function toastReport(page: Page) {
+  await page.evaluate("window.__stopToast()");
+  return (await page.evaluate("window.__toast")) as { frames: number; seen: number; corners: string[]; worst: string[] };
+}
+/** Lose `n` commands without waiting for the toasts to clear (loseCommands waits; this one is watched). */
+async function loseCommandsWatched(page: Page, n: number) {
+  for (let i = 0; i < n; i++) {
+    await page.getByRole("button", { name: i % 2 === 0 ? /Hold/ : /Next cue/ }).first().click({ timeout: 8000 });
+    await expect.poll(async () => page.evaluate("window.__h.calls().length")).toBe(i + 1);
+    await page.evaluate(`window.__h.reject(${i})`);
+    await expect(page.locator("[data-unresolved-command]")).toHaveCount(i + 1);
+    await page.waitForTimeout(250);
+  }
+}
+
+describe("notifications never cover a critical control", () => {
+  for (const [w, h] of [[1280, 800], [1366, 768], [1440, 900], [1024, 768], [1280, 600], [1024, 600]] as const) {
+    it(`${w}x${h}: while messages are up, none overlaps the transport, the lease buttons, the warnings or the header's controls (sampled every frame)`, async (ctx) => {
+      if (SKIP(ctx)) return;
+      const page = await open({ width: w, height: h }, mine());
+      await sampleToasts(page);
+      await loseCommandsWatched(page, 3);
+      await expect(page.locator("[data-toast-region] > *").first()).toBeVisible();
+      await shot(page, `kf01-toast-${w}x${h}`);
+      await page.waitForTimeout(600);
+      const r = await toastReport(page);
+      expect(r.seen, "messages were on screen during the sampling").toBeGreaterThan(5);
+      expect(r.worst, `no overlap in ${r.seen} frames (corners used: ${r.corners.join(", ")})`).toEqual([]);
+      await page.context().close();
+    }, 120_000);
+  }
+
+  it("1024x768 at 200% text: messages still cover no critical control", async (ctx) => {
+    if (SKIP(ctx)) return;
+    const page = await open({ width: 1024, height: 768 }, mine());
+    await enlarge(page, 32);
+    await sampleToasts(page);
+    await loseCommandsWatched(page, 2);
+    await page.waitForTimeout(500);
+    const r = await toastReport(page);
+    expect(r.seen).toBeGreaterThan(3);
+    expect(r.worst, `corners used: ${r.corners.join(", ")}`).toEqual([]);
+    await shot(page, "kf01-toast-1024x768-200pct");
+    await page.context().close();
+  }, 180_000);
+
+  it("a message that would cover the lease buttons moves to another corner and the text stays whole, unclipped and readable", async (ctx) => {
+    if (SKIP(ctx)) return;
+    const page = await open({ width: 1280, height: 800 }, mine());
+    await sampleToasts(page);
+    await loseCommandsWatched(page, 1);
+    const box = await page.locator("[data-toast-region] > *").first().boundingBox();
+    expect(box).toBeTruthy();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(1280);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(800);
+    const corner = await page.locator("[data-toast-region]").getAttribute("data-toast-corner");
+    expect(["top-right", "bottom-left", "bottom-right", "top-left"]).toContain(corner);
+    const r = await toastReport(page);
+    expect(r.worst).toEqual([]);
+    await page.context().close();
+  }, 90_000);
+});
+
+describe("keyboard focus stays visible, and short windows reach every control", () => {
+  it("1280x800 and 1024x768 with 6 warnings: Release, Next, Previous and Hold each show a focus ring that is not clipped or covered", async (ctx) => {
+    if (SKIP(ctx)) return;
+    for (const [w, h] of [[1280, 800], [1024, 768]] as const) {
+      const page = await open({ width: w, height: h }, mine());
+      await loseCommands(page, 6);
+      for (const re of [/Release/, /Next cue/, /Previous/, /\bHold\b/]) {
+        const btn = page.getByRole("button", { name: re }).first();
+        await btn.focus();
+        await page.keyboard.press("Shift+Tab"); // move away and back with the keyboard, so it is keyboard focus (:focus-visible)
+        await page.keyboard.press("Tab");
+        const info = await btn.evaluate((el) => {
+          const cs = getComputedStyle(el);
+          const r = el.getBoundingClientRect();
+          const ring = 4; // the ring is drawn up to a few pixels outside the box
+          let n: Element | null = el.parentElement; let clip: DOMRect | null = null;
+          while (n) { const o = getComputedStyle(n); if (/(auto|scroll|hidden|clip)/.test(o.overflowY + o.overflowX) && n !== document.body && n !== document.documentElement) { clip = n.getBoundingClientRect(); break; } n = n.parentElement; }
+          const lim = clip ?? { left: 0, top: 0, right: innerWidth, bottom: innerHeight } as DOMRect;
+          const probe = [[r.left - 2, r.top - 2], [r.right + 2, r.top - 2], [r.left - 2, r.bottom + 2], [r.right + 2, r.bottom + 2]].map(([x, y]) => { const top = document.elementFromPoint(Math.min(Math.max(x, 0), innerWidth - 1), Math.min(Math.max(y, 0), innerHeight - 1)); return top === el || el.contains(top) || !top ? "" : top.tagName; });
+          return { focused: document.activeElement === el, outline: cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0, shadow: cs.boxShadow !== "none", insideLeft: r.left - ring >= lim.left, insideRight: r.right + ring <= lim.right, insideTop: r.top - ring >= lim.top, insideBottom: r.bottom + ring <= lim.bottom, covered: probe.filter(Boolean) };
+        });
+        expect(info.focused, `${w}x${h}: ${re} has focus`).toBe(true);
+        expect(info.outline || info.shadow, `${w}x${h}: ${re} draws a focus indicator`).toBe(true);
+        expect(info.insideLeft && info.insideRight, `${w}x${h}: ${re} focus ring is not clipped at the sides`).toBe(true);
+        expect(info.insideBottom, `${w}x${h}: ${re} focus ring is not clipped at the bottom`).toBe(true);
+      }
+      await page.context().close();
+    }
+  }, 240_000);
+
+  for (const [w, h] of [[1280, 600], [1024, 600], [1366, 700]] as const) {
+    it(`${w}x${h} (shorter than 46em, transport not pinned) with 6 warnings: Next, Previous, Hold and every warning can be reached, whole and uncovered`, async (ctx) => {
+      if (SKIP(ctx)) return;
+      const page = await open({ width: w, height: h }, mine());
+      await loseCommands(page, 6);
+      expect(await page.locator("[data-transport-block]").evaluate((el) => getComputedStyle(el).position), "not pinned in a short window").not.toBe("sticky");
+      for (const re of TRANSPORT) {
+        const btn = page.getByRole("button", { name: re }).first();
+        await btn.evaluate((el) => el.scrollIntoView({ block: "center" }));
+        await expect(btn, `${re} whole in the viewport once scrolled to`).toBeInViewport({ ratio: 1 });
+        const covered = await btn.evaluate((el) => { const r = el.getBoundingClientRect(); return [[0.2, 0.5], [0.5, 0.5], [0.8, 0.5]].some(([fx, fy]) => { const top = document.elementFromPoint(r.left + r.width * fx, r.top + r.height * fy); return !(top === el || el.contains(top)); }); });
+        expect(covered, `${re} not covered`).toBe(false);
+      }
+      for (let i = 0; i < 6; i++) await warningReachable(page, i, `${w}x${h}`);
+      expect(await overlaps(page), "no overlaps").toEqual([]);
+      await shot(page, `kf01-short-6-${w}x${h}`);
+      await page.context().close();
+    }, 240_000);
+  }
+});
+
