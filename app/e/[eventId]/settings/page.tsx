@@ -171,7 +171,7 @@ export default function EventSettingsPage() {
             list. The list is already filtered to what this person may see; everything else about Settings stays here. */}
         <SectionNavigation items={visibleSections} value={active.id} onValueChange={setSection} label="Settings sections" context="Settings" />
 
-        <div className="flex-1 min-w-0 px-4 sm:px-6 xl:px-12 py-8">
+        <div className="flex-1 min-w-0 px-fit-4 sm:px-6 xl:px-12 py-8">
           <div className="max-w-2xl">
             <DefaultsNotices ws={defaults} />
             <AuditoriumNotices a={rooms} />

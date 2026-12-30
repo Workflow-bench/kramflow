@@ -51,12 +51,12 @@ export function EventIdentity() {
   const others = list.status === "ready" ? list.value.filter((e) => e.id !== eventId) : [];
 
   return (
-    <div className="flex items-center gap-1 min-w-0" ref={rootRef}>
+    <div className="flex items-center gap-1 min-w-0 max-md:flex-wrap" ref={rootRef}>
       <LinkButton href="/dashboard" aria-label="All events" title="All events" variant="ghost" size="sm" square>
         <LayoutGrid className="h-4 w-4" strokeWidth={2} />
       </LinkButton>
 
-      <div className="relative min-w-0">
+      <div className="relative min-w-0 max-md:grow max-md:basis-[min(8rem,100%)]">
         <Button
           variant="ghost"
           size="sm"
@@ -67,9 +67,9 @@ export function EventIdentity() {
           aria-label={name ? `Event: ${name}. Switch event` : current.status === "error" ? "Event name unavailable. Switch event" : "Loading event name. Switch event"}
           title={name ?? undefined}
           data-event-trigger
-          className="min-w-0 max-w-[min(10rem,100%)] sm:max-w-[16rem]"
+          className="min-w-0 max-w-[min(10rem,100%)] sm:max-w-[16rem] max-md:h-auto max-md:min-h-8 max-md:max-w-full max-md:whitespace-normal max-md:py-1 max-md:text-left"
         >
-          <span className={cn("truncate", !name && "text-muted-2")}>{name ?? (current.status === "error" ? "Event name unavailable" : "Loading event…")}</span>
+          <span className={cn("min-w-0 truncate max-md:overflow-visible max-md:whitespace-normal max-md:[overflow-wrap:break-word] max-md:line-clamp-4", !name && "text-muted-2")}>{name ?? (current.status === "error" ? "Event name unavailable" : "Loading event…")}</span>
           <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 transition-transform", open && "rotate-180")} strokeWidth={2} />
         </Button>
         {current.status === "error" && (

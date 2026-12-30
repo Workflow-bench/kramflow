@@ -9,6 +9,8 @@ type Size = "sm" | "md" | "lg" | "xl" | "public" | "hero" | "nav";
 // Shared with LinkButton below so the two never drift into two different
 // "button-shaped thing" visual languages — see that component's own comment
 // for why it exists as a second component instead of a variant prop.
+// Horizontal padding is min(token, the same size in vw): identical at normal text on any screen from 320px, but it stops
+// doubling with enlarged text on a narrow one, where it would squeeze a label until a word broke.
 function buttonClasses({
   variant = "secondary",
   size = "md",
@@ -45,21 +47,21 @@ function buttonClasses({
     size === "sm" &&
       (square
         ? "h-8 w-8 rounded-control [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
-        : "h-8 px-3 text-console-meta rounded-control [@media(pointer:coarse)]:min-h-11"),
+        : "h-8 px-[min(0.75rem,3.75vw)] text-console-meta rounded-control [@media(pointer:coarse)]:min-h-11"),
     size === "md" &&
       (square
         ? "h-9 w-9 rounded-control [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
-        : "h-9 px-3.5 text-console-sm rounded-control [@media(pointer:coarse)]:min-h-11"),
-    size === "lg" && (square ? "h-14 w-14 rounded-card" : "h-14 px-6 text-lg rounded-card"),
+        : "h-9 px-[min(0.875rem,4.375vw)] text-console-sm rounded-control [@media(pointer:coarse)]:min-h-11"),
+    size === "lg" && (square ? "h-14 w-14 rounded-card" : "h-14 px-[min(1.5rem,7.5vw)] text-lg rounded-card"),
     // Public (marketing and auth) actions. Named roles, not console sizes: 48px for form
     // actions, 52px for the hero action, 44px nav action (landing-auth design review D02/D08).
     size === "public" &&
-      (square ? "h-12 w-12 rounded-control" : "h-12 px-5 text-[16px] font-medium rounded-control [@media(pointer:coarse)]:min-h-12"),
+      (square ? "h-12 w-12 rounded-control" : "h-12 px-[min(1.25rem,6.25vw)] text-[16px] font-medium rounded-control [@media(pointer:coarse)]:min-h-12"),
     // Navigation action: 44px, one step below the form action so the bar stays compact.
-    size === "nav" && (square ? "h-11 w-11 rounded-control" : "h-11 px-4 text-[14px] font-medium rounded-control"),
+    size === "nav" && (square ? "h-11 w-11 rounded-control" : "h-11 px-[min(1rem,5vw)] text-[14px] font-medium rounded-control"),
     size === "hero" &&
-      (square ? "h-13 w-13 rounded-control" : "h-[52px] px-6 text-[17px] font-medium rounded-control"),
-    size === "xl" && (square ? "h-20 w-20 rounded-card" : "h-20 px-8 text-xl rounded-card"),
+      (square ? "h-13 w-13 rounded-control" : "h-[52px] px-[min(1.5rem,7.5vw)] text-[17px] font-medium rounded-control"),
+    size === "xl" && (square ? "h-20 w-20 rounded-card" : "h-20 px-[min(2rem,10vw)] text-xl rounded-card"),
     variant === "primary" && "bg-primary text-background hover:bg-white",
     variant === "secondary" && "bg-raised text-primary border border-line hover:bg-card-hover hover:border-white/20",
     variant === "ghost" && "text-muted hover:text-primary hover:bg-card-hover",

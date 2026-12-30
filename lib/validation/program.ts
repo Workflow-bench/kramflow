@@ -10,40 +10,58 @@ import { COLOR_TAG_VALUES } from "@/lib/color-tags";
 
 const nullableString = z.string().trim().min(1).nullable().optional();
 
-export const programInputSchema = z.object({
+// The fields that have a default when a cue is CREATED. They are declared once as bare rules and once with their default, so the update schema below can be built from the bare rules: an update must never
+// invent a value for a field it did not send (C-001: type, duration, status and the A/V flags used to be rewritten to their defaults by a partial save).
+const bareDefaulted = {
+  type: z.enum(["item", "break"]),
+  duration: z.number().int().min(0, "Duration can't be negative"),
+  timeIsComputed: z.boolean(),
+  audioMics: z.boolean(),
+  audioTrack: z.boolean(),
+  videoSidescreen: z.enum(["none", "slides", "live_feed"]),
+  backdrop: z.boolean(),
+  videoPptNeeded: z.boolean(),
+  status: z.enum(["confirmed", "draft", "cut", "tbd"]),
+};
+const createDefaults = {
+  type: bareDefaulted.type.default("item"),
+  duration: bareDefaulted.duration.default(0),
+  timeIsComputed: bareDefaulted.timeIsComputed.default(false),
+  audioMics: bareDefaulted.audioMics.default(false),
+  audioTrack: bareDefaulted.audioTrack.default(false),
+  videoSidescreen: bareDefaulted.videoSidescreen.default("none"),
+  backdrop: bareDefaulted.backdrop.default(false),
+  videoPptNeeded: bareDefaulted.videoPptNeeded.default(false),
+  status: bareDefaulted.status.default("confirmed"),
+};
+const commonFields = {
   sortOrder: z.number().int().min(0).optional(),
   sessionId: z.string().min(1, "Session is required"),
   sectionLabel: nullableString,
   partitionId: z.string().uuid().nullable().optional(),
-  type: z.enum(["item", "break"]).default("item"),
   name: z.string().trim().min(1, "Name is required"),
   description: nullableString,
   presenter: nullableString,
   presenterRequirement: nullableString,
   presenterContact: nullableString,
-  duration: z.number().int().min(0, "Duration can't be negative").default(0),
   startTime: nullableString,
   endTime: nullableString,
-  timeIsComputed: z.boolean().default(false),
-  audioMics: z.boolean().default(false),
-  audioTrack: z.boolean().default(false),
-  videoSidescreen: z.enum(["none", "slides", "live_feed"]).default("none"),
-  backdrop: z.boolean().default(false),
-  videoPptNeeded: z.boolean().default(false),
   hallLights: nullableString,
   stageLights: nullableString,
   cameraAngle: nullableString,
   props: nullableString,
   curtains: z.enum(["open", "closed"]).nullable().optional(),
   remarks: nullableString,
-  status: z.enum(["confirmed", "draft", "cut", "tbd"]).default("confirmed"),
   colorTag: z.enum(COLOR_TAG_VALUES).nullable().optional(),
   auditoriumId: z.string().uuid().nullable().optional(),
-});
+};
+
+export const programInputSchema = z.object({ ...commonFields, ...createDefaults });
 
 export type ProgramInput = z.infer<typeof programInputSchema>;
 
-export const programUpdateSchema = programInputSchema.partial().extend({
+// An update is built from the rules WITHOUT defaults: a field that was not sent is absent from the parsed result, an explicit null / false / 0 is kept, and "" is refused by the same rule that refuses it on create.
+export const programUpdateSchema = z.object({ ...commonFields, ...bareDefaulted }).partial().extend({
   sessionId: z.string().min(1).optional(),
   name: z.string().trim().min(1).optional(),
 });

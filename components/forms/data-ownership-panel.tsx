@@ -29,10 +29,10 @@ export function DataOwnershipPanel() {
   const continuous = FIELD_OWNERSHIP.some((o) => o.direction === "inbound-continuous" || o.direction === "bidirectional");
   return (
     <details className="rounded-panel border border-line-soft">
-      <summary className="cursor-pointer rounded-panel px-4 py-3 text-console-sm font-medium text-primary hover:bg-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [@media(pointer:coarse)]:min-h-11">
+      <summary className="cursor-pointer rounded-panel px-fit-4 py-3 text-console-sm font-medium text-primary hover:bg-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [@media(pointer:coarse)]:min-h-11">
         Data sources and updates
       </summary>
-      <p className="border-t border-line-soft px-4 py-3 text-console-meta text-muted">
+      <p className="border-t border-line-soft px-fit-4 py-3 text-console-meta text-muted">
         Where each kind of data comes from, and when it changes. {continuous ? "Some connectors keep data in sync; each is marked below." : "No import keeps syncing: each one copies once, and edits you make afterwards are stored in KramFlow."}
       </p>
       <ul className="flex flex-col divide-y divide-line-soft border-t border-line-soft">

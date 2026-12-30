@@ -1,5 +1,6 @@
 "use client";
 
+import { CountdownText } from "@/components/ui/countdown-text";
 import { useEffect, useMemo, useState } from "react";
 import { clearRun, EMPTY_RUN_STATE, usePersistedRun } from "@/components/rehearsal/persisted-run";
 import { cueFingerprint, runMatchesSession } from "@/lib/rehearsal-run";
@@ -8,7 +9,6 @@ import { FlaskConical, ArrowLeft, Play, Pause, ChevronLeft, ChevronRight, Square
 import { getLive, getNext, getOnDeck, type LiveState, type Session, type Alert as AlertType, type AlertSeverity } from "@/lib/types";
 import { useLocalCountdown } from "@/lib/use-countdown";
 import { countdownSeverity } from "@/lib/timing";
-import { formatClock } from "@/lib/display-engine/use-display-timer";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FormField } from "@/components/ui/form-field";
@@ -200,7 +200,7 @@ export function RehearsalView({ eventId, sessions, onExit }: { eventId: string; 
               "repeating-linear-gradient(135deg, var(--color-status-orange) 0px, var(--color-status-orange) 10px, #1a1206 10px, #1a1206 20px)",
           }}
         />
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] py-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
           <FlaskConical className="h-4.5 w-4.5 shrink-0 text-status-orange" strokeWidth={2.5} aria-hidden="true" />
           {/* F09: the safety label is this page's heading (no visual change). */}
@@ -259,7 +259,7 @@ export function RehearsalView({ eventId, sessions, onExit }: { eventId: string; 
         // arrangement (Program | Live | Controls) so positions transfer
         // 1:1 to the real show; lg keeps live+controls stacked on the right.
         <div className="flex-1 flex flex-col lg:grid lg:grid-cols-[1fr_380px] lg:grid-rows-[auto_1fr] lg:[grid-template-areas:'list_live''list_controls'] xl:grid-cols-[1fr_minmax(340px,0.9fr)_320px] xl:grid-rows-1 xl:[grid-template-areas:'list_live_controls']">
-          <div className="order-3 lg:order-none lg:[grid-area:list] min-w-0 px-4 sm:px-6 xl:px-12 py-6 xl:py-8">
+          <div className="order-3 lg:order-none lg:[grid-area:list] min-w-0 px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] xl:px-[min(3rem,3.75vw)] py-6 xl:py-8">
             {sessions.length > 1 && (
               <SessionSelect sessions={sessions} activeSessionId={activeSessionId} onChange={(id) => {
                 setSessionId(id);
@@ -295,7 +295,7 @@ export function RehearsalView({ eventId, sessions, onExit }: { eventId: string; 
             </ul>
           </div>
 
-          <div className="order-1 lg:order-none lg:[grid-area:live] lg:border-l border-line-soft min-w-0 px-4 sm:px-6 xl:px-10 py-6 xl:py-8 flex flex-col gap-8">
+          <div className="order-1 lg:order-none lg:[grid-area:live] lg:border-l border-line-soft min-w-0 px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] xl:px-[min(2.5rem,3.125vw)] py-6 xl:py-8 flex flex-col gap-8">
             {state.alert && <AlertBanner alert={state.alert} />}
 
             {/* Phase 7a correction: this used to carry the same
@@ -368,15 +368,15 @@ export function RehearsalView({ eventId, sessions, onExit }: { eventId: string; 
                   const severity = countdownSeverity(countdown.remainingSeconds, countdown.isOverrun);
                   return (
                     <div className="mt-6">
-                      <p
+                      <CountdownText
+                        remainingSeconds={countdown.remainingSeconds}
+                        isOverrun={countdown.isOverrun}
+                        size="var(--text-console-headline)"
                         className={cn(
-                          "text-console-headline tabular-nums transition-colors duration-200",
+                          "text-console-headline transition-colors duration-200",
                           severity === "overrun" ? "text-status-red" : severity === "approaching" ? "text-status-orange" : "text-primary"
                         )}
-                      >
-                        {countdown.isOverrun ? "+" : ""}
-                        {formatClock(countdown.remainingSeconds)}
-                      </p>
+                      />
                       <div className="mt-3">
                         <ProgressBar
                           fraction={countdown.fraction}
@@ -393,7 +393,7 @@ export function RehearsalView({ eventId, sessions, onExit }: { eventId: string; 
             </section>
           </div>
 
-          <div className="order-2 lg:order-none lg:[grid-area:controls] lg:border-l xl:border-l border-line-soft min-w-0 px-4 sm:px-6 xl:px-8 py-6 xl:py-8 flex flex-col gap-8">
+          <div className="order-2 lg:order-none lg:[grid-area:controls] lg:border-l xl:border-l border-line-soft min-w-0 px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] xl:px-[min(2rem,2.5vw)] py-6 xl:py-8 flex flex-col gap-8">
             <p className="text-console-sm text-status-orange">
               Rehearsal · cues and alerts here stay in this tab. No real display changes.
             </p>

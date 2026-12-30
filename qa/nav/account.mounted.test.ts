@@ -6,6 +6,7 @@ import { expect } from "@playwright/test";
 import { afterAll, beforeAll, describe, it, vi } from "vitest";
 import { prepare, STUBS, type Prepared } from "../run-authority/build";
 import { ACCOUNT_SCHEMA, REVOKE_ONE_REASON, UNAVAILABLE_NOTES } from "@/lib/auth/account-sessions";
+import { splitOf } from "../legibility";
 
 vi.setConfig({ testTimeout: 90_000 });
 // Settings 10: Signed-in devices through the REAL Settings page, section switcher, account hook, panel and shared Button/ConfirmDialog. Only the outside world (the session answer with every failure, and the auth provider's two sign-out
@@ -236,7 +237,8 @@ describe("D03/D04 explicit sign-out scopes and an honest workflow", () => {
     await expect(p.locator("[data-account-actions]")).toContainText("Other tabs and windows in this browser share it");
     await expect(p.locator("[data-account-actions]")).toContainText("Your other sessions on other browsers or devices stay signed in");
     await p.locator("[data-signout-here]").dblclick();
-    expect(await X(p, "locks")).toBe(1);
+    await expect.poll(() => X(p, "locks")).toBe(1); // the question now reads what other tabs are sending before it answers, so the request starts a moment after the click, not within it
+    await p.waitForTimeout(400); expect(await X(p, "locks"), "a double click still sends once").toBe(1);
     await X(p, "lockRelease", false);
     await expect(p.locator("[data-signout-here-failed]")).toContainText("may or may not still be signed in");
     await close(p);
@@ -393,7 +395,7 @@ describe("D03/D04 explicit sign-out scopes and an honest workflow", () => {
     SKIP(ctx);
     const p = await open({ everywhere: "hold" });
     await everywhereBtn(p).click(); await confirmBtn(p).click();
-    expect(await sent(p)).toHaveLength(1);
+    await expect.poll(() => sent(p)).toHaveLength(1); // the request starts after the question has read what other tabs are sending
     await X(p, "setDefault", { mode: "ok", body: body(U.b, [ent(1, { browser: "Edge", system: "Windows" })]) });
     await p.evaluate(() => (window as any).__setUser("user-bbbb"));
     await expect(p.locator("[data-session-row]")).toContainText("Edge on Windows");
@@ -431,19 +433,19 @@ describe("D03/D04 explicit sign-out scopes and an honest workflow", () => {
     expect(await sent(p)).toEqual([]);
     await close(p);
   });
-  it("R1 M4: with unsaved Settings work the question comes BEFORE any sign-out call, from the real work-risk registry: Keep editing / Escape / backdrop call nothing and keep the exact text; Sign out anyway calls once", async (ctx) => {
+  it("R1 M4: with unsaved Settings work the question comes BEFORE any sign-out call, from the real work-risk registry: Keep editing / Escape / backdrop call nothing and keep the exact text; Discard local work and sign out calls once", async (ctx) => {
     SKIP(ctx);
     const p = await open({ lock: "hold" }, undefined, { section: "Event Details", settle: false });
     const name = p.getByRole("textbox", { name: /Event name/i }).first();
     await expect(name).toBeEnabled(); await name.fill("Unsaved owner draft");
     await goTo(p, "Signed-in devices"); await p.locator("[data-account]:not([data-load='loading'])").first().waitFor();
-    const q = () => p.getByRole("alertdialog").filter({ hasText: "Sign out without saving?" });
+    const q = () => p.getByRole("alertdialog").filter({ hasText: "Sign out and discard local work?" });
     await p.locator("[data-signout-here]").click();
     await expect(q()).toContainText("unsaved changes"); await expect(q()).toContainText("not saved or kept anywhere");
     expect(await X(p, "locks")).toBe(0);
     await q().getByRole("button", { name: "Keep editing" }).click(); await expect(q()).toHaveCount(0); expect(await X(p, "locks")).toBe(0);
-    await p.locator("[data-signout-here]").click(); await p.keyboard.press("Escape"); await expect(q()).toHaveCount(0);
-    await p.locator("[data-signout-here]").click(); await p.mouse.click(4, 4); await expect(q()).toHaveCount(0);
+    await p.locator("[data-signout-here]").click(); await expect(q()).toBeVisible(); await p.keyboard.press("Escape"); await expect(q()).toHaveCount(0); // the question appears after a short read of what other tabs are sending: wait for it, then press Escape
+    await p.locator("[data-signout-here]").click(); await expect(q()).toBeVisible(); await p.mouse.click(4, 4); await expect(q()).toHaveCount(0);
     expect(await X(p, "locks")).toBe(0);
     await goTo(p, "Event Details"); expect(await name.inputValue()).toBe("Unsaved owner draft"); await goTo(p, "Signed-in devices");
     // global path: the panel's own confirmation first, then the question, then (only on proceed) the single request
@@ -451,11 +453,11 @@ describe("D03/D04 explicit sign-out scopes and an honest workflow", () => {
     await expect(q()).toBeVisible(); expect(await sent(p)).toEqual([]);
     await q().getByRole("button", { name: "Keep editing" }).click(); await expect(dialog(p)).toHaveCount(0); expect(await sent(p)).toEqual([]);
     await p.locator("[data-signout-here]").click(); // proceed on the local path
-    await q().getByRole("button", { name: "Sign out anyway" }).click();
+    await q().getByRole("button", { name: "Discard local work and sign out" }).click();
     await expect.poll(() => X(p, "locks")).toBe(1);
     await X(p, "lockRelease", false); await expect(p.locator("[data-signout-here-failed]")).toBeVisible();
     await everywhereBtn(p).click(); await confirmBtn(p).click(); await expect(q()).toBeVisible();
-    await q().getByRole("button", { name: "Sign out anyway" }).click();
+    await q().getByRole("button", { name: "Discard local work and sign out" }).click();
     await expect.poll(async () => (await sent(p)).length).toBe(1);
     await close(p);
   });
@@ -502,6 +504,7 @@ describe("D06 geometry: 320x700, 390x844, 1024x600, 1200x750 at normal and 200% 
       // the confirmation dialog: its buttons stay inside the window and reachable at this size/zoom
       await p.locator("[data-everywhere-unknown]").getByRole("button", { name: /Send a new request/ }).click();
       const d = await p.evaluate(() => { const el = document.querySelector("[role=alertdialog]") as HTMLElement | null; if (!el) return null; const r = el.getBoundingClientRect(); const body = el.querySelector("[data-confirm-body]") as HTMLElement | null; const bs = [...el.querySelectorAll("button")].map((b) => b.getBoundingClientRect()); return { fitsW: r.left >= -0.5 && r.right <= innerWidth + 0.5, fitsH: r.top >= -0.5 && r.bottom <= innerHeight + 0.5, buttonsInside: bs.every((b) => b.bottom <= innerHeight + 0.5 && b.top >= -0.5), bodyScrolls: !!body && body.scrollHeight > body.clientHeight + 1, bodyOverflowY: body ? getComputedStyle(body).overflowY : "" }; });
+      expect(await splitOf(p, ["present", "request", "sessions", "understand"]), "words kept whole").toEqual([]);
       if (!d?.buttonsInside) console.warn("DIALOG-METRICS", size.width, zoom, JSON.stringify(await p.evaluate(() => { const el = document.querySelector("[role=alertdialog]") as HTMLElement; const r = el.getBoundingClientRect(); return { vh: innerHeight, top: r.top, bottom: r.bottom, h: r.height, btns: [...el.querySelectorAll("button")].map((b) => [Math.round(b.getBoundingClientRect().top), Math.round(b.getBoundingClientRect().bottom)]), bodyH: (el.querySelector("[data-confirm-body]") as HTMLElement).clientHeight }; }))); 
       expect(d?.fitsW).toBe(true); expect(d?.fitsH, "dialog inside the window").toBe(true); expect(d?.buttonsInside, "both buttons reachable inside the window").toBe(true);
       expect(d?.bodyScrolls ? ["auto", "scroll"].includes(d.bodyOverflowY) : true, "an overflowing dialog body must scroll").toBe(true);

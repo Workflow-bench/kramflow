@@ -81,7 +81,7 @@ export function FormFieldsPanel({ ws, rooms }: { ws: FormFieldsApi; rooms: Audit
     return (
       <div className="flex flex-col gap-4" data-fields-state="invalid">
         {intro}
-        <div role="alert" className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-primary" data-fields-invalid>
+        <div role="alert" className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-primary" data-fields-invalid>
           <p className="font-medium">This event&apos;s saved form fields can&apos;t be used.</p>
           <p className="mt-1 text-muted">The stored definition does not follow the rules the cue form needs, so the Add cue and Edit cue forms will not open from it. Nothing was changed.</p>
           <ul className="mt-2 list-disc pl-5 text-muted">{ws.invalid.problems.slice(0, 6).map((p, i) => <li key={i}>{p.message}</li>)}</ul>
@@ -125,7 +125,7 @@ export function FormFieldsPanel({ ws, rooms }: { ws: FormFieldsApi; rooms: Audit
         {readOnly ? <> <Badge className="ml-1 align-middle">Read only</Badge> You can read them here; only the event owner can change them.</> : ` Labels are up to ${LABEL_MAX} characters. A department note is a classification only: it does not route work or change who can edit.`}
       </p>
       {ws.stale && (
-        <p role="status" className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-status-orange" data-fields-stale>
+        <p role="status" className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-status-orange" data-fields-stale>
           {ws.stale} <button type="button" className="underline underline-offset-2" onClick={ws.refresh}>Refresh</button>
         </p>
       )}
@@ -255,7 +255,7 @@ function ConflictView({ ws }: { ws: FormFieldsApi }) {
   const latest = c.latest;
   const diff = latest && ws.draft ? changesBetween(latest.fields, ws.draft, (f) => identityOf(f.key)) : [];
   return (
-    <section role="alert" aria-label="Fields changed elsewhere" className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-primary" data-form-conflict>
+    <section role="alert" aria-label="Fields changed elsewhere" className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-primary" data-form-conflict>
       <p>Someone changed these fields since you opened them. Your edits are kept below and nothing was overwritten.</p>
       {c.failed && <p className="mt-1 text-status-red">{c.failed}</p>}
       {latest ? (

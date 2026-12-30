@@ -6,6 +6,7 @@ import { useAuth } from "@/components/auth/auth-context";
 import { useEventRole } from "@/lib/event-context";
 import { Button } from "@/components/ui/button";
 import { Popover } from "@/components/ui/popover";
+import { useOptionalToast } from "@/components/ui/toast";
 
 // The one place the signed-in person is shown, separate from the event switcher: who they are (name when they have one, and the
 // sign-in email), their role IN THIS EVENT (labelled apart from the account), and Sign out, set off from navigation. It never
@@ -29,6 +30,7 @@ export function AccountMenu() {
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const busy = useRef(false);
+  const toast = useOptionalToast();
   const known = identity?.name || identity?.email || null;
   const letters = initials(identity?.name ?? null, identity?.email ?? null);
 
@@ -42,7 +44,11 @@ export function AccountMenu() {
     // On success the page is already navigating away. On failure the sign-out was not confirmed: this browser may or may not still be signed in.
     busy.current = false;
     setPending(false);
-    if (!ok) setFailed(true);
+    if (!ok) {
+      setFailed(true);
+      // The question (when there was one) has just closed the menu, so its inline message is not on screen: say it where it stays visible, and say the work is still here.
+      toast?.error("Couldn't confirm the sign-out. Whether this browser is still signed in isn't known. Nothing was discarded; your work is still here. Try again.");
+    }
   }
 
   return (

@@ -52,7 +52,7 @@ export function SupportContextPanel({ eventId, connection: status, defaultOpen =
 
   return (
     <details aria-label="Support context" className="mt-4 flex flex-col gap-3 rounded-panel border border-line-soft open:pb-4 [&>*:not(summary)]:mx-4" data-support-context open={defaultOpen || undefined}>
-      <summary className="cursor-pointer rounded-panel px-4 py-3 text-console-sm text-primary hover:bg-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [@media(pointer:coarse)]:min-h-11"><h3 className="inline text-console-sm font-medium">Support summary</h3> <span className="text-console-meta text-muted-2">(for help from support; nothing is sent)</span></summary>
+      <summary className="cursor-pointer rounded-panel px-fit-4 py-3 text-console-sm text-primary hover:bg-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [@media(pointer:coarse)]:min-h-11"><h3 className="inline text-console-sm font-medium">Support summary</h3> <span className="text-console-meta text-muted-2">(for help from support; nothing is sent)</span></summary>
       <p className="text-console-sm text-muted">If something goes wrong, you can make a short summary of this browser and connection to share with support. It is made on this device and you read it first. It never includes cue names, notes, names, emails, phone numbers, passwords or tokens, and nothing is sent from here.</p>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="secondary" onClick={make}>{bundle ? "Refresh summary" : "Preview summary"}</Button>

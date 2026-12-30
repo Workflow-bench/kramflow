@@ -16,13 +16,18 @@ function historyModel() {
     { state: { next: "plan" }, url: PLAN },
   ];
   let index = 1;
-  const listeners = new Set<() => void>();
+  const listeners = new Set<(e: { stopImmediatePropagation(): void }) => void>();
+  /** URLs a router listening after the owners would have acted on. */
+  const routed: string[] = [];
   const queue: (() => void)[] = [];
   const traverse = (delta: number) => {
     const target = index + delta;
     if (target < 0 || target >= entries.length) return;
     index = target;
-    listeners.forEach((l) => l());
+    let stopped = false;
+    const event = { stopImmediatePropagation: () => { stopped = true; } };
+    for (const l of [...listeners]) { l(event); if (stopped) return; }
+    routed.push(entries[index].url);
   };
   const win: WindowLike = {
     history: {
@@ -37,6 +42,9 @@ function historyModel() {
       back() {
         queue.push(() => traverse(-1));
       },
+      forward() {
+        queue.push(() => traverse(1));
+      },
     },
     get location() {
       return { href: entries[index].url };
@@ -44,7 +52,7 @@ function historyModel() {
     addEventListener: (_t, l) => listeners.add(l),
     removeEventListener: (_t, l) => listeners.delete(l),
   };
-  return {
+  const h = {
     win,
     entries,
     url: () => entries[index].url,
@@ -53,13 +61,20 @@ function historyModel() {
     /** A user pressing the browser's Back/Forward button. */
     userBack: () => queue.push(() => traverse(-1)),
     userForward: () => queue.push(() => traverse(1)),
+    /** One traversal of several entries: an older entry picked from the Back menu, or two quick presses. */
+    userJump: (delta: number) => queue.push(() => traverse(delta)),
+    routed,
     /** Run every queued traversal, including ones queued while running. */
     flush: () => {
       while (queue.length) queue.shift()!();
     },
-    /** Simulate a document reload on the current entry: listeners are gone. */
-    reload: () => listeners.clear(),
+    /** Simulate a document reload on the current entry: listeners are gone, and the new document has a new window object. */
+    reload: () => {
+      listeners.clear();
+      h.win = Object.create(win) as WindowLike;
+    },
   };
+  return h;
 }
 
 function owner(h: ReturnType<typeof historyModel>, isProtected = () => false) {
@@ -354,5 +369,69 @@ describe("KF002-M2 — opening while a step back is still in flight", () => {
     h.flush();
     await vi.advanceTimersByTimeAsync(1600);
     expect(h.marker()).toMatchObject({ key: "edit:B" });
+  });
+});
+
+describe("EditorHistoryOwner — Back several entries at once", () => {
+  async function typed() {
+    const h = historyModel();
+    let dirty = false;
+    const a = owner(h, () => dirty);
+    await settle(h);
+    a.o.open("create");
+    dirty = true;
+    return { h, ...a, clean: () => { dirty = false; } };
+  }
+
+  it("a protected editor survives a jump past the page: walked back to, asked once, router never told", async () => {
+    const t = await typed();
+    const token = t.h.marker()!.token;
+    t.h.userJump(-2);
+    await settle(t.h);
+    expect(t.h.url()).toBe(PLAN);
+    expect(t.h.marker()?.token).toBe(token);
+    expect(t.calls).toEqual(["protect"]);
+    expect(t.h.routed).toEqual([]);
+    expect(t.h.entries.map((e) => e.url)).toEqual([RUN, PLAN, PLAN]); // nothing truncated or added
+  });
+
+  it("two queued presses landing one at a time keep the draft, and Back still works after discard", async () => {
+    const t = await typed();
+    t.h.userBack();
+    t.h.userBack();
+    await settle(t.h);
+    expect(t.h.url()).toBe(PLAN);
+    expect(t.h.marker()?.key).toBe("create");
+    expect(t.h.entries).toHaveLength(3);
+    t.clean();
+    t.o.close();
+    await settle(t.h);
+    expect(t.h.index()).toBe(1);
+    t.h.userBack();
+    await settle(t.h);
+    expect(t.h.url()).toBe(RUN);
+    expect(t.h.routed.at(-1)).toBe(RUN);
+  });
+
+  it("a second owner on the page does not step over the held entry", async () => {
+    const h = historyModel();
+    const other = owner(h);
+    const mine = owner(h, () => true);
+    await settle(h);
+    mine.o.open("create");
+    h.userJump(-2);
+    await settle(h);
+    expect(h.marker()?.key).toBe("create");
+    expect(mine.calls).toEqual(["protect"]);
+    expect(other.calls).toEqual([]);
+  });
+
+  it("a clean editor lets a jump through to the router", async () => {
+    const t = await typed();
+    t.clean();
+    t.h.userJump(-2);
+    await settle(t.h);
+    expect(t.h.url()).toBe(RUN);
+    expect(t.h.routed).toEqual([RUN]);
   });
 });

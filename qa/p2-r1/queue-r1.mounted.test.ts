@@ -26,9 +26,18 @@ const fill = async (p: Page, text: string) => { await p.getByLabel("About").sele
 const add = (p: Page) => p.getByRole("button", { name: "Add comment" }).click();
 const q = (p: Page) => p.locator("[data-queue-entry]");
 const storage = async (p: Page) => JSON.stringify(await h(p, "storage()"));
+// KF-17: another account's work is RETAINED on the device (never handed to the account now signed in, never shown to it). So "nothing of A reaches B" is checked where B's work lives: the values filed under B, and what B's page shows.
+const storageOf = async (p: Page, user: string) => JSON.stringify(Object.entries(await h<Record<string, string>>(p, "storage()")).filter(([k]) => k.startsWith(`kramflow-draft:records:${user}:`)));
+// What B's screen holds of A's LOCAL work: queue entries and form fields. (A note that A really saved is a server record that B may legitimately read in the list; that is not local work.)
+const showsNothingOfA = async (p: Page) => {
+  expect((await q(p).allInnerTexts()).join(" ")).not.toContain(A_TEXT);
+  expect((await p.locator("input, textarea").evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).join(" ")).not.toContain(A_TEXT);
+};
 const posts = async (p: Page) => (await h<{ method: string }[]>(p, "log()")).filter((c) => c.method === "POST");
 const A_TEXT = "PRIVATE NOTE OF ACCOUNT A";
 const settle = (p: Page) => p.waitForTimeout(400);
+// A send now waits for its note's cross-tab lock, so the attempt is made a moment AFTER the click, not inside it. Wait until no tab holds or waits for a lock: every attempt has then been made and has ended.
+const idle = (p: Page) => expect.poll(() => p.evaluate(async () => { const q = await navigator.locks.query(); return (q.held?.length ?? 0) + (q.pending?.length ?? 0); })).toBe(0);
 
 describe("F1: a late answer for account A never writes into account B's storage", () => {
   const inB = async (page: Page) => { await h(page, "setIdentity('viewer-b','viewer')"); await page.locator("[data-records]").waitFor(); await page.getByLabel("Comment *").waitFor().catch(() => {}); };
@@ -47,9 +56,10 @@ describe("F1: a late answer for account A never writes into account B's storage"
     expect(await storage(page)).toContain("B OWN WAITING NOTE");
     await h(page, "release()");
     await settle(page);
-    const s = await storage(page);
+    const s = await storageOf(page, "viewer-b");
     expect(s).not.toContain(A_TEXT);
     expect(s).toContain("B OWN WAITING NOTE");
+    await showsNothingOfA(page);
     await expect(q(page)).toHaveCount(1);
     await expect(q(page)).toContainText("B OWN WAITING NOTE");
   });
@@ -68,9 +78,10 @@ describe("F1: a late answer for account A never writes into account B's storage"
       await expect(q(page)).toHaveCount(1);
       await h(page, "release()");
       await settle(page);
-      const s = await storage(page);
+      const s = await storageOf(page, "viewer-b");
       expect(s, label).not.toContain(A_TEXT);
       expect(s, label).toContain("B DRAFT " + label);
+      await showsNothingOfA(page);
       await expect(q(page), label).toHaveCount(1);
       await page.close();
     }
@@ -85,7 +96,8 @@ describe("F1: a late answer for account A never writes into account B's storage"
     await inB(page);
     await page.clock.runFor(120_000);
     await settle(page);
-    expect(await storage(page)).not.toContain(A_TEXT);
+    expect(await storageOf(page, "viewer-b")).not.toContain(A_TEXT);
+    await showsNothingOfA(page);
     await expect(q(page)).toHaveCount(0);
   });
   it("replay path: A has an unknown queued note and presses 'send again'; the switch happens while it is in flight; the late answers (lost / refused / confirmed) change nothing for B", async (ctx) => {
@@ -105,9 +117,10 @@ describe("F1: a late answer for account A never writes into account B's storage"
       await add(page);
       await h(page, "release()");
       await settle(page);
-      const s = await storage(page);
+      const s = await storageOf(page, "viewer-b");
       expect(s, mode).not.toContain(A_TEXT);
       expect(s, mode).toContain("B ONLY " + mode);
+      await showsNothingOfA(page);
       await expect(q(page), mode).toHaveCount(1);
       await page.close();
     }
@@ -126,7 +139,9 @@ describe("F1: a late answer for account A never writes into account B's storage"
     await h(page, "release()");
     await settle(page);
     expect((await posts(page)).length).toBe(1); // only A's first request ever left; the continuation stopped
-    expect(await storage(page)).not.toContain(A_TEXT);
+    expect(await storageOf(page, "viewer-b")).not.toContain(A_TEXT);
+    await showsNothingOfA(page);
+    expect(await storageOf(page, "manager-a"), "A's second note is retained for A, unsent").toContain("A SECOND");
   });
   it("access refusal path: A's send is held, access is refused (everything private is cleared), then A's answer is lost: nothing is written back", async (ctx) => {
     if (SKIP(ctx)) return;
@@ -266,6 +281,7 @@ describe("R2-F1: durable persistence is a real prerequisite for transport", () =
     expect(await posts(page)).toHaveLength(0);
     await q(page).getByRole("button", { name: "Send now" }).click();
     await expect(page.getByRole("alert").filter({ hasText: "was NOT sent" }).or(page.getByText(/NOT sent/)).first()).toBeVisible();
+    await idle(page);
     expect(await posts(page)).toHaveLength(0);
     await expect(q(page)).toHaveAttribute("data-state", "queued");
     await h(page, "fixStorage()");
@@ -280,6 +296,9 @@ describe("R2-F1: durable persistence is a real prerequisite for transport", () =
     await waiting(page, "RELOAD AFTER FAILURE");
     await h(page, "breakStorage('throw')");
     await q(page).getByRole("button", { name: "Send now" }).click().catch(() => {});
+    // The attempt now waits for the note's cross-tab lock, so it is not made inside the click itself: wait for its OUTCOME (refused, nothing sent) before storage is repaired.
+    await expect(page.getByText(/NOT sent/).first()).toBeVisible();
+    await idle(page);
     await h(page, "fixStorage()");
     expect(await posts(page)).toHaveLength(0);
     await page.reload();

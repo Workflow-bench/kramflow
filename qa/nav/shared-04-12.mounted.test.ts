@@ -5,6 +5,7 @@ import { type Browser, type Page } from "playwright-core";
 import { expect } from "@playwright/test";
 import { afterAll, beforeAll, describe, it, vi } from "vitest";
 import { prepare, type Prepared } from "../run-authority/build";
+import { splitOf } from "../legibility";
 
 vi.setConfig({ testTimeout: 60_000 });
 // Settings 04–12 shared changes, in real Chrome with app CSS: Checkbox (whole-label target, 44px on a coarse pointer, associated description, data hooks on the input),
@@ -66,6 +67,7 @@ describe("ConfirmDialog at 320px with 200% text", () => {
     expect(m.inside, "both buttons inside the window").toBe(true);
     expect(m.width, "dialog uses the phone width (0.75rem side margins)").toBeGreaterThanOrEqual(m.room - 1);
     expect(m.bodyH, "body scroll area").toBeGreaterThanOrEqual(96);
+    expect(await splitOf(p, ["Appreciation", "Gathering", "Leadership"]), "words kept whole").toEqual([]);
     if (m.scrolls) expect(["auto", "scroll"]).toContain(m.overflowY);
     await p.keyboard.press("Escape"); await p.context().close();
   });

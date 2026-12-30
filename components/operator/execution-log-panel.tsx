@@ -134,7 +134,7 @@ function Inner({ session }: { session: Session }) {
         <div className="flex flex-col gap-2 rounded-control border border-line-soft p-3" aria-label="Standby and response">
           <p className="text-console-meta text-muted-2">Standby and responses are what people said. They don&apos;t move the show and aren&apos;t proof that anything happened on a device.</p>
           <div className="flex flex-wrap items-center gap-2">
-            <select aria-label="Which cue" value={which} onChange={(e) => setWhich(e.target.value as "current" | "next")} className="rounded-control border border-line bg-card px-2 py-1 text-console-sm">
+            <select aria-label="Which cue" value={which} onChange={(e) => setWhich(e.target.value as "current" | "next")} className="min-w-0 max-w-full rounded-control border border-line bg-card px-2 py-1 text-console-sm">
               <option value="next">Next: {next?.title ?? "none"}</option>
               <option value="current">Now: {live?.title ?? "none"}</option>
             </select>

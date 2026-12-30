@@ -9,6 +9,7 @@ import { sampleText, technicalText } from "@/lib/integrations/chat-preview";
 import { REVOKE_ONE_REASON, UNAVAILABLE_NOTES } from "@/lib/auth/account-sessions";
 import { buildChatPreview } from "@/lib/integrations/chat-preview-build";
 import { cleanMessage, dedupeKey, slackFrom, teamsFrom } from "@/lib/integrations/notifier";
+import { splitOf } from "../legibility";
 
 vi.setConfig({ testTimeout: 90_000 });
 // Settings 09: Chat updates through the REAL Settings page, section switcher, workspace hook and panel. Only the outside world (the preview answer with every failure, and the clipboard) is scripted in qa/nav/chat-fixture.ts. CONTROLLED-transport
@@ -394,6 +395,7 @@ describe("U05 geometry: 320x700, 390x844, 1024x600, 1200x750 at normal and 200% 
       expect(m.clipped, `clipped ${size.width}@${zoom}`).toEqual([]); expect(m.overlaps, "overlaps").toEqual([]);
       if (coarse) { expect(m.coarse).toBe(true); expect(m.small, "targets under 44px").toEqual([]); }
       expect(m.pageOverflow, "page overflow").toBeLessThanOrEqual(0);
+      expect(await splitOf(p, ["Credentials", "Responsible", "destinations"]), "words kept whole").toEqual([]);
       await close(p);
     });
   }

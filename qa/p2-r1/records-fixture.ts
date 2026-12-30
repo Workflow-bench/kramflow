@@ -1,7 +1,9 @@
 // In-page world for the Records screen (R1 F5/F6). The REAL RecordsView, mutation tracker, identity primitives and server record logic (createRecord/updateRecord/listRecords)
 // run here over the in-memory model in lib/test/readiness-fake-db.ts. Only the HTTP layer is replaced, by a disposable transport that can commit-then-lose an answer, never
 // deliver a request, stall a body, corrupt a 2xx, answer 5xx after committing, or delay. It is a model: no RLS, no locking, no real database or realtime.
-import { setSessionUserId } from "@/lib/auth/session-identity";
+import { getRawSessionUserId, setSessionUserId } from "@/lib/auth/session-identity";
+import { discardLocalWork, localWorkSummary, localWorkSummaryChecked } from "@/lib/private-drafts";
+import { beginSignOutDiscard } from "@/lib/auth/sign-out-pending";
 import { makeReadinessFake } from "@/lib/test/readiness-fake-db";
 import { createRecord, listRecords, removeRecord, updateRecord } from "@/lib/server/ops-records";
 import { KIND_IDS, KINDS, type Kind } from "@/lib/domain/ops-records";
@@ -9,7 +11,7 @@ import { can, type RolePreset } from "@/lib/domain/capabilities";
 
 type Row = Record<string, unknown>;
 const w = window as unknown as Record<string, unknown>;
-export const cfg = (w.__cfg ?? {}) as { userId?: string; role?: "manager" | "viewer" | "readonly" | "caller" | "specialist" | "editor"; kind?: string; target?: boolean; legacy?: boolean; seed?: Row[] };
+export const cfg = (w.__cfg ?? {}) as { userId?: string; role?: "manager" | "viewer" | "readonly" | "caller" | "specialist" | "editor"; kind?: string; target?: boolean; legacy?: boolean; seed?: Row[]; lateIdentity?: number };
 export const EVENT = "fixture-event";
 const fake = makeReadinessFake();
 let user = cfg.userId ?? "manager-a";
@@ -21,7 +23,8 @@ const log: { method: string; url: string; body: Row | null; status: number }[] =
 let readsOutstanding = 0;
 if (cfg.seed) fake.seed("ops_records", cfg.seed);
 if (cfg.legacy) localStorage.setItem(`kramflow.recorddraft.v1.${EVENT}`, JSON.stringify({ kind: cfg.kind ?? "availability", data: { person: "LEGACY PRIVATE NOTE", note: "legacy secret" } }));
-setSessionUserId(user);
+// A real page load does not know who is signed in until the auth check answers. lateIdentity (ms) reproduces that: the page mounts with the identity UNKNOWN.
+if (cfg.lateIdentity) setTimeout(() => setSessionUserId(user), cfg.lateIdentity); else setSessionUserId(user);
 
 const J = (s: number, b: unknown) => new Response(JSON.stringify(b), { status: s, headers: { "content-type": "application/json" } });
 // What the live route reports: the real capability test per kind, over the real role presets ("manager" is the owner preset). The record-level rules (creator, manager, assignee) are the server functions below.
@@ -89,6 +92,7 @@ const breakStorage = (how: "throw" | "denied" | "silent") => {
   else Object.defineProperty(window, "localStorage", { configurable: true, get() { throw new DOMException("Access is denied for this document.", "SecurityError"); } });
 };
 const fixStorage = () => { Storage.prototype.setItem = realSetItem; if (realLocalStorage) Object.defineProperty(window, "localStorage", realLocalStorage); else delete (window as unknown as Record<string, unknown>).localStorage; };
+let pendingLift: (() => void) | null = null;
 w.__h = {
   breakStorage, fixStorage,
   mode,
@@ -102,4 +106,12 @@ w.__h = {
   keys: () => Object.keys(localStorage).filter((k) => k.startsWith("kramflow")),
   storage: () => Object.fromEntries(Object.keys(localStorage).filter((k) => k.startsWith("kramflow")).map((k) => [k, localStorage.getItem(k)])),
   outstandingReads: () => readsOutstanding,
+  // KF-17: what the sign-out question would count for whoever is signed in now, and what a confirmed discard of one account does.
+  work: () => localWorkSummary(getRawSessionUserId()),
+  workChecked: () => localWorkSummaryChecked(getRawSessionUserId()), // also counts notes any tab is sending right now (their send locks), as the sign-out question does
+  // A discarding sign-out that is waiting for its answer: begin, then end (a refusal, a lost acknowledgement or an expiry lifts it; nothing is removed here).
+  beginPending: () => { pendingLift?.(); pendingLift = beginSignOutDiscard(); },
+  endPending: () => { pendingLift?.(); pendingLift = null; },
+  discard: (id: string) => discardLocalWork(id),
+  gen: (id: string) => localStorage.getItem(`kramflow-discard-gen:${id}`) ?? "0",
 };

@@ -157,6 +157,26 @@ describe("KF-202/264: durable non-critical note queue", () => {
     expect((await h<unknown[]>(page, "records()")).filter((r) => (r as { kind: string }).kind === "comment")).toHaveLength(1);
     expect((await posts(page)).length).toBe(1);
   });
+  it("an online report in a document that is unloading sends nothing; the note stays queued, and a later report sends it once", async (ctx) => {
+    if (SKIP(ctx)) return;
+    const page = await open({ kind: "comment", seed }, false);
+    await page.context().setOffline(true);
+    await fillComment(page, "Offline note during a reload");
+    await page.getByRole("button", { name: "Add comment" }).click();
+    await expect(q(page)).toHaveAttribute("data-state", "queued");
+    // What Chrome was recorded doing on reload under offline emulation: beforeunload, then "online" with onLine true.
+    await page.evaluate(() => window.dispatchEvent(new Event("beforeunload")));
+    await page.context().setOffline(false);
+    await page.waitForFunction(() => navigator.onLine);
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 300))); // long enough for a send to have started
+    expect((await posts(page)).length).toBe(0);
+    await expect(q(page)).toHaveAttribute("data-state", "queued");
+    // The unload did not happen: the person carries on, and the next report delivers the note.
+    await page.keyboard.press("Shift");
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(q(page)).toHaveCount(0);
+    expect((await posts(page)).length).toBe(1);
+  });
   it("never offers anything live: a kind that is not a note is not queued offline", async (ctx) => {
     if (SKIP(ctx)) return;
     const page = await open({ kind: "task" }, false);
@@ -181,16 +201,38 @@ describe("KF-202/264: durable non-critical note queue", () => {
     await expect(q(page)).toHaveCount(0);
     expect((await h<unknown[]>(page, "records()")).filter((r) => (r as { kind: string }).kind === "comment")).toHaveLength(1);
   });
-  it("identity change purges the queue from the device; a refusal removes the text", async (ctx) => {
+  it("identity change (KF-17 rule): account A's queued note stays on the device for A only; B sees none of its text, entry or count, nothing is sent for it, and A gets it back", async (ctx) => {
     if (SKIP(ctx)) return;
     const page = await open({ kind: "comment", seed }, false);
     await page.context().setOffline(true);
     await fillComment(page, "PRIVATE QUEUED TEXT");
     await page.getByRole("button", { name: "Add comment" }).click();
+    await expect(q(page)).toHaveAttribute("data-state", "queued"); // really in the queue, not only a typed draft
+    expect(Object.keys(await h<object>(page, "storage()")).some((k) => k.endsWith(":queue"))).toBe(true);
     expect(JSON.stringify(await h(page, "storage()"))).toContain("PRIVATE QUEUED TEXT");
     await h(page, "setIdentity('viewer-b','viewer')");
     await page.waitForTimeout(200);
-    expect(JSON.stringify(await h(page, "storage()"))).not.toContain("PRIVATE QUEUED TEXT");
+    // Nothing of A is shown to B: not the text, not the entry, not a count or a state word.
     await expect(page.locator("[data-queue-entry]")).toHaveCount(0);
+    const bodyText = await page.locator("body").innerText();
+    expect(bodyText).not.toContain("PRIVATE QUEUED TEXT");
+    expect(bodyText).not.toMatch(/waiting to send|Sending now|may or may not have been saved/);
+    // Nothing is filed under B, and A's value is still A's (retained, not removed by the change).
+    const all = (await h<Record<string, string>>(page, "storage()"));
+    expect(Object.entries(all).filter(([k]) => k.startsWith("kramflow-draft:records:viewer-b:")).map(([, v]) => v).join("")).not.toContain("PRIVATE QUEUED TEXT");
+    expect(Object.entries(all).filter(([k]) => k.startsWith("kramflow-draft:records:manager-a:")).map(([, v]) => v).join("")).toContain("PRIVATE QUEUED TEXT");
+    // The connection returns while B is signed in: nothing is sent for A's note.
+    await page.context().setOffline(false);
+    await page.waitForTimeout(600);
+    expect((await h<{ method: string }[]>(page, "log()")).filter((c) => c.method === "POST")).toHaveLength(0);
+    // Back as A: the note is recovered (still waiting, never sent while B was here), and the next connection report delivers it under A, once.
+    await h(page, "setIdentity('manager-a','manager')");
+    await expect(q(page)).toHaveCount(1);
+    await expect(q(page)).toContainText("PRIVATE QUEUED TEXT");
+    expect((await h<{ method: string }[]>(page, "log()")).filter((c) => c.method === "POST")).toHaveLength(0);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(q(page)).toHaveCount(0);
+    expect((await h<{ kind: string }[]>(page, "records()")).filter((r) => r.kind === "comment")).toHaveLength(1);
   });
+
 });

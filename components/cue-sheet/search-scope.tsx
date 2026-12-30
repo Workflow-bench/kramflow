@@ -18,7 +18,7 @@ export function SearchScope({
   onClear: () => void;
 }) {
   return (
-    <div role="group" aria-label="Active search" className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-panel border border-line-soft px-3 py-2">
+    <div role="group" aria-label="Active search" className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-panel border border-line-soft px-fit-3 py-2">
       <span className="text-console-label text-muted-2">{summary.matchLogic}</span>
       <ul className="flex flex-wrap items-center gap-2" aria-label="Search terms">
         {summary.terms.map((t) => (

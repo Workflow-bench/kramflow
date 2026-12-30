@@ -41,10 +41,13 @@ export default function OperatorPage() {
   const toast = useToast();
   const { count: operatorCount, operators, lastAction, broadcastAction } = useOperatorPresence(status === "unlocked");
   const connectionStatus = useConnectionStatus();
-  // Matches the grid's own `xl:` breakpoint (1280px) exactly — see
-  // OperatorGrid below for why this needs to be a real DOM reorder rather
+  // Matches the grid's own `xl:` breakpoint exactly (Tailwind 4: 80rem) — see
+  // KF-02: these are em, not px, on purpose. A media query in em follows the browser's DEFAULT text size, the same way Tailwind's rem breakpoints do. With text enlarged to 150% or 200% the viewport is still 1024 px wide, but
+  // the three-column grid and its rem-based column minimums no longer fit (the page measured 1184 px wide at 200%); the layout must then fall back to the stacked one, exactly as the CSS classes already do. In px the script
+  // kept choosing the grid while the CSS had already dropped its scrolling classes, so the Program list painted over Live Now. At the default text size 80em is 1280 px, 64em is 1024 px and 48.75em is 780 px, as before.
+  // See also OperatorGrid below for why this needs to be a real DOM reorder rather
   // than a CSS-only one.
-  const isDesktopLayout = useMediaQuery("(min-width: 1280px)");
+  const isDesktopLayout = useMediaQuery("(min-width: 80em)");
   // A real 2-column master-detail at tablet width (1024-1279px), not a
   // third stop on the same desktop/mobile spectrum — the 2026-09-01
   // design-system audit's #1 ranked finding: the earlier mobile fix below
@@ -53,7 +56,7 @@ export default function OperatorPage() {
   // "rundown buried under Live/Controls/Jump/Alert/Broadcast/Activity."
   // Neither strict order works in one column; 1024px has room for both to
   // be on screen at once, so this stops being a stacking-order tradeoff.
-  const isTabletLayout = useMediaQuery("(min-width: 1024px)") && !isDesktopLayout;
+  const isTabletLayout = useMediaQuery("(min-width: 64em)") && !isDesktopLayout;
   // Called unconditionally (not just when isDesktopLayout) so the same
   // instance backs both the header's Layout menu below and OperatorGrid's
   // resizable columns further down — two separate hook calls would each
@@ -135,7 +138,7 @@ export default function OperatorPage() {
         // both states rendered identical copy, so a slow connection looked
         // exactly like a wiped-out event for the ~1-1.5s hydration window
         // (2026-09-01 UI/UX audit, P1 finding #2).
-        <div className="flex-1 flex flex-col items-center justify-center gap-4 px-4 sm:px-6 xl:px-12 py-16">
+        <div className="flex-1 flex flex-col items-center justify-center gap-4 px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] xl:px-[min(3rem,3.75vw)] py-16">
           {/* F12: the shared loading state (role=status, polite) instead of a bare paragraph. */}
           <LoadingState title="Loading sessions…" className="py-0" />
         </div>
@@ -149,7 +152,7 @@ export default function OperatorPage() {
           columnLayout={columnLayout}
         />
       ) : (
-        <div className="flex-1 flex items-center justify-center px-4 sm:px-6 xl:px-12 py-16">
+        <div className="flex-1 flex items-center justify-center px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] xl:px-[min(3rem,3.75vw)] py-16">
           <EmptyState
             title={sessions.length === 0 ? "No sessions yet." : "Select a session to get started."}
             // D-01: truthful pointer to the existing control, no new shortcut — choosing a session here changes every display.
@@ -167,7 +170,7 @@ export default function OperatorPage() {
       )}
 
       {session && (
-        <footer className="shrink-0 px-4 sm:px-6 xl:px-12 py-5 border-t border-line-soft">
+        <footer className="shrink-0 px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] xl:px-[min(3rem,3.75vw)] py-5 border-t border-line-soft">
           <ProgressFooter
             dayLabel={session.dayLabel}
             sessionLabel={session.sessionLabel}
@@ -209,9 +212,9 @@ function OperatorGrid({
   // Short laptop/tablet windows (1024x600, 1200x750): the single 380px right pane stacked Live Now ABOVE the controls, which put
   // Take Control, Next and Previous/Hold at 619, 713 and 769px at 1024x600 (live audit NAV-05). Below this height the same panes sit
   // side by side instead (see the short-tablet branch below), so the command group starts at the top of its own column.
-  const isShortWindow = useMediaQuery("(max-height: 780px)");
+  const isShortWindow = useMediaQuery("(max-height: 48.75em)");
   const program = (
-    <div className="min-w-0 xl:min-h-0 xl:overflow-y-auto px-4 sm:px-6 xl:px-12 py-6 xl:py-8">
+    <div className="min-w-0 xl:min-h-0 xl:overflow-y-auto px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] xl:px-[min(3rem,3.75vw)] py-6 xl:py-8">
       <div className="flex items-center justify-between gap-4">
         <SectionLabel>Program</SectionLabel>
         {/* A progress bar already exists in the page footer, but it's easy
@@ -237,14 +240,14 @@ function OperatorGrid({
   );
 
   const liveDetails = (
-    <div className="min-w-0 xl:min-h-0 xl:flex-1 px-4 sm:px-6 xl:px-10 py-6 xl:py-8 xl:overflow-y-auto">
+    <div className="min-w-0 xl:min-h-0 xl:flex-1 px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] xl:px-[min(2.5rem,3.125vw)] py-6 xl:py-8 xl:overflow-y-auto">
       <LiveDetailsPanel session={session} />
     </div>
   );
 
   const controls = (
-    <div className="min-w-0 xl:min-h-0 xl:flex-1 px-4 sm:px-6 xl:px-8 py-6 xl:py-8 xl:overflow-y-auto">
-      <ControlsPanel session={session} broadcastAction={broadcastAction} />
+    <div className="min-w-0 xl:min-h-0 xl:flex-1 px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] xl:px-[min(2rem,2.5vw)] py-6 xl:py-8 xl:overflow-y-auto">
+      <ControlsPanel session={session} broadcastAction={broadcastAction} pinTransport={isDesktopLayout} />
     </div>
   );
 
@@ -282,7 +285,7 @@ function OperatorGrid({
         </div>
         <div className="border-l border-line-soft flex min-w-0 flex-col">
           <div className="px-4 pt-3 pb-4">
-            <ControlsPanel session={session} broadcastAction={broadcastAction} hideSecondaryTools />
+            <ControlsPanel session={session} broadcastAction={broadcastAction} hideSecondaryTools pinTransport />
           </div>
           <div className="border-t border-line-soft px-4 py-5">
             <ControlsSecondaryTools session={session} />
@@ -325,19 +328,19 @@ function OperatorGrid({
       <div className="flex-1 grid grid-cols-[1fr_380px]">
         {program}
         <div className="border-l border-line-soft flex flex-col">
-          <div className="px-4 sm:px-6 pt-5 pb-4">
+          <div className="px-[min(1rem,5vw)] sm:px-[min(24px,3.75vw)] pt-5 pb-4">
             <LiveDetailsPanel session={session} compact />
           </div>
-          <div className="px-4 sm:px-6 pb-2">
-            <ControlsPanel session={session} broadcastAction={broadcastAction} hideSecondaryTools />
+          <div className="px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] pb-2">
+            <ControlsPanel session={session} broadcastAction={broadcastAction} hideSecondaryTools pinTransport />
           </div>
-          <div className="border-t border-line-soft px-4 sm:px-6 py-5">
+          <div className="border-t border-line-soft px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] py-5">
             <LiveRunPosition session={session} />
           </div>
-          <div className="border-t border-line-soft px-4 sm:px-6 py-5">
+          <div className="border-t border-line-soft px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] py-5">
             <LiveNotes session={session} />
           </div>
-          <div className="border-t border-line-soft px-4 sm:px-6 py-5">
+          <div className="border-t border-line-soft px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] py-5">
             <ControlsSecondaryTools session={session} />
           </div>
         </div>
@@ -365,25 +368,25 @@ function OperatorGrid({
   // regardless of scroll position.
   return (
     <div className="flex-1 flex flex-col">
-      <div className="px-4 sm:px-6 pt-4 pb-3">
+      <div className="px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] pt-4 pb-3">
         <LiveDetailsPanel session={session} compact />
       </div>
-      <div className="border-b border-line-soft px-4 sm:px-6 pb-5">
+      <div className="border-b border-line-soft px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] pb-5">
         <ControlsPanel session={session} broadcastAction={broadcastAction} hideSecondaryTools />
       </div>
-      <div className="border-b border-line-soft px-4 sm:px-6 py-5">
+      <div className="border-b border-line-soft px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] py-5">
         <LiveRunPosition session={session} />
       </div>
       {/* R3: Messages + Emergency stay visible by name on phones, not inside
           the collapsed More Tools below. */}
-      <div className="border-b border-line-soft px-4 sm:px-6 py-5">
+      <div className="border-b border-line-soft px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] py-5">
         <MessagesPanel />
       </div>
       {program}
-      <div className="border-t border-line-soft px-4 sm:px-6 py-6">
+      <div className="border-t border-line-soft px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] py-6">
         <LiveNotes session={session} />
       </div>
-      <div className="border-t border-line-soft px-4 sm:px-6 py-6">
+      <div className="border-t border-line-soft px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] py-6">
         <MoreTools session={session} />
       </div>
     </div>

@@ -11,7 +11,7 @@ import { supabaseAdmin } from "@/lib/supabase/server";
 import { logActivity, logActivityAs } from "@/lib/server/activity-log";
 import type { Alert } from "@/lib/types";
 import { claimDetail, deviceLabel } from "@/lib/control-authority";
-import { endLiveRun, getRunningRun, startLiveRun } from "@/lib/server/runs";
+import { endLiveRun, getLatestEndedRun, getRunningRun, startLiveRun } from "@/lib/server/runs";
 import { getUserDisplayName } from "@/lib/server/user-display-name";
 import { casUpdateProgram } from "@/lib/server/program-write";
 import { notEnabled } from "@/lib/server/db-errors";
@@ -234,6 +234,14 @@ async function storedItemCount(
   return data.length;
 }
 
+/** The ids of every cue of one show, read from the stored rows. Null when they cannot be read (the caller then clears nothing). */
+async function sessionProgramIds(supabase: ReturnType<typeof supabaseAdmin>, eventId: string, sessionId: string | null): Promise<string[] | null> {
+  if (!sessionId) return null;
+  const { data, error } = await supabase.from("programs").select("id").eq("event_id", eventId).eq("session_id", sessionId);
+  if (error || !data) return null;
+  return (data as { id: string }[]).map((r) => r.id);
+}
+
 async function programIdAtOrder(
   supabase: ReturnType<typeof supabaseAdmin>,
   eventId: string,
@@ -421,6 +429,10 @@ export async function runLiveAction(request: Request, trustedActor?: LiveActionA
   // Side effects to do AFTER the command is accepted (best effort, never part of the acceptance).
   let skipped: { kind: "skip" | "cut"; programId: string | null; reason: string }[] = [];
   let forwardJump: { from: number; to: number; reason: string | null } | null = null;
+  // KF-11: a command that moves the show off the finished position (Previous, Jump) is a recovery from Finish: the run that Finish ended stays as it is, and the recovery opens a new run.
+  let recoveredFromFinish = false;
+  // KF-12: the cue times of an earlier run, cleared when a new run starts; kept in the record of that start, never dropped.
+  let clearedActuals: Record<string, ItemActual> | null = null;
   const reasonOf = (): string | null => {
     const r = typeof body.reason === "string" ? body.reason.replace(/\s+/g, " ").trim() : "";
     return r ? r.slice(0, REASON_MAX) : null;
@@ -522,13 +534,34 @@ export async function runLiveAction(request: Request, trustedActor?: LiveActionA
       if (blocked) return blocked;
       const now = new Date().toISOString();
       const landingId = await programIdAtOrder(supabase, auth.eventId, current.active_session_id, 1);
+      // KF-12: a Start from "not live" (never started, reset, or finished) begins a NEW run, so the cue times an earlier run left behind must not count as this run's: they made the new run read
+      // "Replaying an earlier item" and corrupted the remaining time and the timing report. A Start inside a live run (a repeated press) is not a new run and clears nothing. The cleared times are kept in the record of this start.
+      let baseActuals = current.item_actuals ?? {};
+      const { currentOrder: orderNow } = activeProgress();
+      if (Object.keys(baseActuals).length > 0) {
+        const total = orderNow === null ? null : await storedItemCount(supabase, auth.eventId, current.active_session_id);
+        const notLive = orderNow === null || (total !== null && orderNow > total);
+        if (notLive) {
+          const ids = await sessionProgramIds(supabase, auth.eventId, current.active_session_id);
+          if (ids) {
+            const mine = new Set(ids);
+            const kept: Record<string, ItemActual> = {};
+            const dropped: Record<string, ItemActual> = {};
+            for (const [programId, actual] of Object.entries(baseActuals)) (mine.has(programId) ? dropped : kept)[programId] = actual;
+            if (Object.keys(dropped).length > 0) {
+              clearedActuals = dropped;
+              baseActuals = kept;
+            }
+          }
+        }
+      }
       patch = {
         progress_by_session: {
           ...current.progress_by_session,
           [current.active_session_id ?? ""]: { currentOrder: 1, startedAt: now },
         },
         paused_at: null,
-        item_actuals: withArrival(current.item_actuals, landingId, now),
+        item_actuals: withArrival(baseActuals, landingId, now),
       };
       detail = "Started";
       break;
@@ -573,6 +606,8 @@ export async function runLiveAction(request: Request, trustedActor?: LiveActionA
         return NextResponse.json({ ok: true, noop: true });
       }
       const now = new Date().toISOString();
+      const storedTotal = await storedItemCount(supabase, auth.eventId, current.active_session_id);
+      recoveredFromFinish = storedTotal !== null && currentOrder > storedTotal;
       const landingId = await programIdAtOrder(supabase, auth.eventId, current.active_session_id, currentOrder - 1);
       if (landingId === null) {
         return NextResponse.json({ ok: false, error: "The previous item is missing from this session." }, { status: 409 });
@@ -610,6 +645,7 @@ export async function runLiveAction(request: Request, trustedActor?: LiveActionA
       }
       const { currentOrder } = activeProgress();
       const now = new Date().toISOString();
+      recoveredFromFinish = currentOrder !== null && currentOrder > maxOrder;
       const isForward = currentOrder !== null && order > currentOrder;
       const [departureId, landingId] = await Promise.all([
         isForward ? programIdAtOrder(supabase, auth.eventId, current.active_session_id, currentOrder) : Promise.resolve(null),
@@ -799,7 +835,10 @@ export async function runLiveAction(request: Request, trustedActor?: LiveActionA
     // column comment states this exactly ("a session/rehearsal-adjacent
     // reset on the real console does not erase real timing history") —
     // this is the same established principle, just applied at session
-    // scope instead of event scope, not a new one. Deliberately does NOT
+    // scope instead of event scope, not a new one. (KF-12: the times are kept
+    // through the reset so the report can show them as history, but a later
+    // Start is a NEW run and clears them, keeping what it cleared in the
+    // record of that start; see the start case.) Deliberately does NOT
     // touch notes_overrides either — stage notes are operator-authored cue
     // annotations, not progress; keyed by program id, not session, so
     // "this session's notes" isn't even a well-defined subset without a
@@ -924,16 +963,25 @@ export async function runLiveAction(request: Request, trustedActor?: LiveActionA
   // start because a history row could not be written, so a failure here is reported in the answer (recorded:false),
   // never thrown and never retried into a second run. Without the prepared migration nothing is recorded (enabled:false).
   let run: { enabled: boolean; recorded: boolean; id?: string; basis?: unknown; created?: boolean } | undefined;
-  if (action === "start" || action === "finish" || action === "resetSession" || action === "reset") {
+  // KF-11: the run THIS command's records belong to. A start or a recovery opens (or finds) the run; Finish and Reset session belong to the run they end, which stops being "running" in the same
+  // step and so could not be found afterwards by looking for the running run (that is why they were stored with no run). It is not part of the answer.
+  let recordRun: { id: string; basis?: unknown } | null = null;
+  let continuesRunId: string | null = null;
+  if (action === "start" || action === "finish" || action === "resetSession" || action === "reset" || recoveredFromFinish) {
     try {
       const showId = action === "resetSession" ? String(body.sessionId) : current.active_session_id;
-      if (action === "start" && showId) {
+      if ((action === "start" || recoveredFromFinish) && showId) {
         const sessions = await fetchSessions(supabase, auth.eventId); // contacts are not delivered (default): the run stores plan content only
+        // A recovery names the run it continues (the one Finish ended) in the record of its command, read BEFORE the new run exists; that run is not changed.
+        const endedBefore = recoveredFromFinish ? await getLatestEndedRun(supabase, auth.eventId, showId) : null;
         const r = await startLiveRun(supabase, { eventId: auth.eventId, showId, actor: { userId: auth.userId }, sessions });
+        if (r.enabled && r.ok && r.value.created && endedBefore) continuesRunId = endedBefore;
         run = !r.enabled ? { enabled: false, recorded: false } : r.ok ? { enabled: true, recorded: true, id: r.value.run.id, basis: r.value.run.basis, created: r.value.created } : { enabled: true, recorded: false };
+        if (r.enabled && r.ok) recordRun = { id: r.value.run.id, basis: r.value.run.basis };
       } else if (showId && action !== "reset") {
         const r = await endLiveRun(supabase, { eventId: auth.eventId, showId, state: action === "finish" ? "ended" : "aborted" });
         run = !r.enabled ? { enabled: false, recorded: false } : r.ok ? { enabled: true, recorded: r.value.ended } : { enabled: true, recorded: false };
+        if (r.enabled && r.ok && r.value.run) recordRun = { id: r.value.run.id, basis: r.value.run.basis };
       } else if (action === "reset") {
         // An event-wide reset clears every session's position: every running run is aborted, never deleted.
         for (const sid of Object.keys(current.progress_by_session ?? {})) await endLiveRun(supabase, { eventId: auth.eventId, showId: sid, state: "aborted" });
@@ -982,14 +1030,15 @@ export async function runLiveAction(request: Request, trustedActor?: LiveActionA
         const cues = ((cueRows ?? []) as { id: string; name: string; sort_order: number }[]).map((c) => ({ id: c.id, name: c.name, order: c.sort_order }));
         const names = Object.fromEntries(cues.map((c) => [c.id, c.name]));
         const events: RunEventInput[] = [
-          { kind: "command", action, reason: reasonOf(), priorState: stateOf(current), resultState: stateOf(after), detail: { text: detail, version: after.version, ...(receipt ? { idempotent: receipt.idempotent } : {}) } },
-          ...diffActuals(current.item_actuals ?? {}, after.item_actuals ?? {}, names),
+          { kind: "command", action, reason: reasonOf(), priorState: stateOf(current), resultState: stateOf(after), detail: { text: detail, version: after.version, ...(receipt ? { idempotent: receipt.idempotent } : {}), ...(recoveredFromFinish ? { recoveredFromFinish: true, ...(continuesRunId ? { continuesRunId } : {}) } : {}), ...(clearedActuals ? { clearedActuals } : {}) } },
+          // When a start cleared an earlier run's times, the new arrival is the first of this run, not a repeat of the old one.
+          ...diffActuals(clearedActuals ? Object.fromEntries(Object.entries(current.item_actuals ?? {}).filter(([k]) => !(k in clearedActuals!))) : current.item_actuals ?? {}, after.item_actuals ?? {}, names),
         ];
         for (const sk of skipped) events.push({ kind: sk.kind, action, programId: sk.programId, cueName: sk.programId ? names[sk.programId] ?? null : null, reason: sk.reason, detail: cut ? { planCancelRecorded: cut.recorded } : undefined });
         if (forwardJump) {
           for (const id of passedOver(forwardJump.from, forwardJump.to, cues, current.item_actuals ?? {})) events.push({ kind: "skip", action, programId: id, cueName: names[id] ?? null, reason: forwardJump.reason, detail: { via: "jump" } });
         }
-        const runRef = run && "id" in run && run.id ? { id: run.id, basis: run.basis as { kind?: string; issueId?: string; versionNumber?: number } | undefined } : null;
+        const runRef = recordRun ? { id: recordRun.id, basis: recordRun.basis as { kind?: string; issueId?: string; versionNumber?: number } | undefined } : null;
         let runId: string | null = runRef?.id ?? null;
         let basis = runRef?.basis;
         if (!runId && showId) {

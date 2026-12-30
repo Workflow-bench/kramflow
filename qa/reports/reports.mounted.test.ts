@@ -5,6 +5,7 @@ import { type Browser, type Page } from "playwright-core";
 import { expect } from "@playwright/test";
 import { afterAll, beforeAll, describe, it } from "vitest";
 import { prepare, type Prepared } from "../run-authority/build";
+import { splitOf } from "../legibility";
 
 // Mounted tests of the ACTUAL Reports screen (components/insight/operational-reports.tsx) over a hand-answered fake of the reports routes (qa/reports/fixture.ts).
 // Controlled transport: they prove the screen's own show selection, read lifecycle, identity handling, validation and layout. They are not a database, permission or real-account proof.
@@ -305,6 +306,7 @@ describe("Reports screen, mounted", () => {
           expect(m.region.role).toBe("region");
           expect(m.sw, `${kind} page width`).toBeLessThanOrEqual(m.vw);
           expect(m.region.regionRight, kind).toBeLessThanOrEqual(m.vw);
+          expect(await splitOf(p, ["Acknowledgements"]), "words kept whole").toEqual([]);
           if (w === 320) expect(m.region.scrolls, `${kind} needs its scroll region at 320`).toBe(true);
           await shot(p, `reports-${kind.split(" ")[0].toLowerCase()}-${w}x${hgt}-${big ? "200" : "100"}`);
         }

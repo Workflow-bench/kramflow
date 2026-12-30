@@ -5,6 +5,7 @@ import { type Browser, type Page } from "playwright-core";
 import { expect } from "@playwright/test";
 import { afterAll, beforeAll, describe, it, vi } from "vitest";
 import { prepare, STUBS, type Prepared } from "../run-authority/build";
+import { splitOf } from "../legibility";
 
 vi.setConfig({ testTimeout: 45_000 });
 // Settings 04: Collaborators through the REAL Settings page, section switcher, workspace hook, shared mutation lifecycle and leave guard. The outside world (the roster, access and scoped-grant reads, every membership
@@ -578,6 +579,7 @@ describe("Collaborators through the real Settings page", () => {
           return { offenders, shell };
         });
         expect(over.offenders, `section elements wider than the viewport: ${JSON.stringify(over.offenders)}`).toEqual([]);
+        expect(await splitOf(p, ["Acknowledge", "Choose…", "Collaborators", "Observer", "connections", "subdomain"]), "words kept whole").toEqual([]);
         if (over.shell.length) console.warn(`[collaborators layout] shell (not this section) overflows at ${w}px x${scale}: ${JSON.stringify(over.shell)}`);
         await expect(member(p, "a".repeat(60))).toBeVisible();
         await expect(p.getByRole("button", { name: /Remove member a{60}/ })).toBeVisible();
@@ -761,6 +763,7 @@ describe("Collaborators through the real Settings page", () => {
       await pickShow(p, form);
       await expect(form.locator("[data-grant-preview]")).toContainText("every ability of the Controller role");
       await form.getByRole("button", { name: "Customize abilities" }).click();
+      expect(await splitOf(p, ["Acknowledge", "Controller", "readiness", "versions"]), "words kept whole").toEqual([]);
       const boxes = form.locator("[data-customize] input[type=checkbox]");
       expect(await boxes.count()).toBe(7); // the Controller preset's abilities, nothing else
       await expect(form.locator("[data-customize]")).not.toContainText("Manage who has access");

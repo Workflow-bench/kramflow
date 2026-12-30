@@ -39,7 +39,7 @@ export function validateGroupRequest(b: { cueIds?: unknown; sourceSectionId?: un
   }
   let versions: Record<string, number> | null = null;
   if (b.versions !== undefined) {
-    if (!b.versions || typeof b.versions !== "object" || Array.isArray(b.versions) || Object.values(b.versions as object).some((v) => !Number.isInteger(v) || (v as number) < 1)) return { ok: false, error: "Send the versions you previewed." };
+    if (!b.versions || typeof b.versions !== "object" || Array.isArray(b.versions) || Object.values(b.versions as object).some((v) => !Number.isInteger(v) || (v as number) < 0)) return { ok: false, error: "Send the versions you previewed." }; // version 0 is a real version: a cue nobody has edited is at 0 (programs.version defaults to 0)
     versions = b.versions as Record<string, number>;
   }
   return { ok: true, ids, sectionId, versions };

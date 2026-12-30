@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { programRowSchema, programInputSchema, toProgramRow } from "./program";
+import { programRowSchema, programInputSchema, programUpdateSchema, toProgramRow } from "./program";
 
 function validProgramRow(overrides: Partial<Record<string, unknown>> = {}) {
   return {
@@ -128,5 +128,48 @@ describe("toProgramRow", () => {
   it("passes through an explicit null (distinct from omitted)", () => {
     const row = toProgramRow({ sectionLabel: null });
     expect(row).toHaveProperty("section_label", null);
+  });
+});
+
+// C-001 and its field-by-field contract. "" is NOT one rule shared by all text fields: each field refuses it for its own reason, and explicit null is accepted ONLY where the column may be cleared.
+// Existing consumers never send "": components/forms/program-form.tsx turns an emptied text input or the "No section" / "No auditorium" choice into null before it sends (onChange: v === "" ? null : v, e.target.value || null).
+describe("C-001: the partial-update contract, field by field", () => {
+  // field -> [a valid value, may be cleared with explicit null?]
+  const FIELDS: Record<string, [unknown, boolean]> = {
+    sectionLabel: ["Opening", true], description: ["d", true], presenter: ["p", true], presenterRequirement: ["r", true], presenterContact: ["a@example.test", true],
+    startTime: ["09:00", true], endTime: ["10:00", true], hallLights: ["h", true], stageLights: ["s", true], cameraAngle: ["c", true], props: ["x", true], remarks: ["m", true],
+    partitionId: ["11111111-1111-4111-8111-111111111111", true], auditoriumId: ["22222222-2222-4222-8222-222222222222", true],
+    curtains: ["open", true], colorTag: [null, true],
+    name: ["n", false], sessionId: ["s1", false], type: ["break", false], status: ["draft", false], videoSidescreen: ["slides", false],
+    duration: [0, false], sortOrder: [0, false],
+    timeIsComputed: [false, false], audioMics: [false, false], audioTrack: [false, false], backdrop: [false, false], videoPptNeeded: [false, false],
+  };
+  it("an update with no field sent parses to no field at all: no default can overwrite an omitted value", () => {
+    const r = programUpdateSchema.safeParse({});
+    expect(r.success && Object.keys(r.data)).toEqual([]);
+  });
+  it.each(Object.entries(FIELDS))("%s: omitted stays omitted; the empty string is refused; null is %s", (field, [valid, clearable]) => {
+    const own = (v: unknown) => programUpdateSchema.safeParse({ [field]: v });
+    const omitted = programUpdateSchema.safeParse({});
+    expect(omitted.success && field in omitted.data).toBe(false);
+    expect(own("").success, `${field}: ""`).toBe(false);
+    expect(own("   ").success, `${field}: whitespace only`).toBe(field === "sessionId"); // sessionId is the one id that is not trimmed (existing behaviour, unchanged)
+    const n = own(null);
+    expect(n.success, `${field}: null`).toBe(clearable);
+    if (n.success) expect(n.data).toEqual({ [field]: null }); // explicit null is kept as null, not dropped and not defaulted
+    if (valid !== null) {
+      const ok = own(valid);
+      expect(ok.success, `${field}: a valid value`).toBe(true);
+      if (ok.success) expect(ok.data).toEqual({ [field]: valid });
+    }
+  });
+  it("false and 0 are real values: they are kept, never treated as 'not sent'", () => {
+    const r = programUpdateSchema.safeParse({ audioMics: false, duration: 0, backdrop: false, sortOrder: 0 });
+    expect(r.success && r.data).toEqual({ audioMics: false, duration: 0, backdrop: false, sortOrder: 0 });
+    expect(toProgramRow(r.success ? r.data : {})).toEqual({ audio_mics: false, duration: 0, backdrop: false, sort_order: 0 });
+  });
+  it("creating a cue still applies the documented defaults (they apply to create, never to update)", () => {
+    const r = programInputSchema.parse({ sessionId: "s", name: "n" });
+    expect(r).toMatchObject({ type: "item", duration: 0, status: "confirmed", audioMics: false, videoSidescreen: "none", timeIsComputed: false });
   });
 });

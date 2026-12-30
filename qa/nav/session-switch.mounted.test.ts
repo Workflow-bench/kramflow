@@ -1,5 +1,6 @@
 // @vitest-environment node
 /* eslint-disable @typescript-eslint/no-explicit-any -- scripted page globals */
+import { brokenWords } from "../legibility";
 import path from "node:path";
 import { type Browser, type Page } from "playwright-core";
 import { expect } from "@playwright/test";
@@ -253,6 +254,7 @@ describe("list, keyboard and layout", () => {
       const label = `${size.width}@${zoom}`;
       expect(m.l, label).toBeGreaterThanOrEqual(-1); expect(m.r, label).toBeLessThanOrEqual(m.vw + 1); expect(m.sideways, label).toBeLessThanOrEqual(1);
       await expect(last).toBeInViewport();
+      expect([...new Set(await brokenWords(p))].filter((w) => w === "Day" || w === "Morning" || w === "Afternoon"), `${label}: day and session names stay whole`).toEqual([]);
       if (process.env.SWITCH_SHOTS && (size.width === 390 || size.width === 1280) && zoom === 100) await p.screenshot({ path: path.join(process.env.SWITCH_SHOTS, `fixture-switch-${size.width}.png`) });
       await close(p);
     });

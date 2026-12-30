@@ -177,7 +177,7 @@ export function Select({
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-background",
           "disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-raised disabled:hover:border-line",
           open && "border-accent",
-          size === "md" && "min-h-9 px-3 py-1 text-console-sm [@media(pointer:coarse)]:min-h-11",
+          size === "md" && "min-h-9 px-fit-3 py-1 text-console-sm [@media(pointer:coarse)]:min-h-11",
           size === "lg" && "h-11 px-3.5 text-console-md"
         )}
       >

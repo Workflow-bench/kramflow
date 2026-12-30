@@ -9,7 +9,7 @@ describe("leaving flag and the editor history owner", () => {
       const { EditorHistoryOwner, EDITOR_STATE_KEY } = await import("@/lib/editor-history-owner");
       if (leaving) (await import("@/lib/auth/leaving")).markLeaving();
       let state: unknown = { next: "x" }; let backs = 0;
-      const win = { history: { get state() { return state; }, pushState(d: unknown) { state = d; }, back() { backs++; } }, location: { href: "http://x/e/ev/settings" }, addEventListener() {}, removeEventListener() {} };
+      const win = { history: { get state() { return state; }, pushState(d: unknown) { state = d; }, back() { backs++; }, forward() {} }, location: { href: "http://x/e/ev/settings" }, addEventListener() {}, removeEventListener() {} };
       const owner = new EditorHistoryOwner(win, { isProtected: () => true, onBackClose() {}, onBackProtected() {} });
       owner.open("settings-event-details");
       expect(!!(state as Record<string, unknown>)[EDITOR_STATE_KEY]).toBe(true);

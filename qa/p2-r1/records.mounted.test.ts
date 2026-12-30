@@ -134,7 +134,7 @@ describe("F5: unknown outcomes on the Records screen", () => {
 
 describe("F6: private drafts belong to one identity", () => {
   const typeNote = async (page: Page) => { await page.getByLabel("Person *").fill("Ana"); await page.getByLabel("Note").fill("PRIVATE availability note"); };
-  it("a manager's draft is NOT shown to a viewer after a refusal and is purged from storage when the identity changes", async (ctx) => {
+  it("a manager's draft is NOT shown to a viewer after a refusal; it is never filed under the viewer, and stays kept for the manager only (KF-17)", async (ctx) => {
     if (SKIP(ctx)) return;
     const page = await open({ kind: "availability" });
     await typeNote(page);
@@ -143,10 +143,11 @@ describe("F6: private drafts belong to one identity", () => {
     await expect(page.locator("[data-refused]")).toBeVisible();
     expect(await page.locator("body").innerText()).not.toContain("PRIVATE availability note");
     expect(await page.locator("input, textarea").evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value).join("|"))).not.toContain("PRIVATE");
-    expect(JSON.stringify(await h(page, "storage()"))).not.toContain("PRIVATE availability note");
+    expect((await h<string[]>(page, "keys()")).filter((k) => k.includes("viewer-b"))).toEqual([]); // nothing is ever filed under the viewer
+    expect((await h<string[]>(page, "keys()")).filter((k) => k.includes("manager-a")).length).toBeGreaterThan(0); // the manager's own draft is kept for the manager, not thrown away by someone else signing in
     await shot(page, "r1-records-identity-switch-1024x900");
   });
-  it("user to user with the same permission: B starts empty, A's draft is gone from the device, and A's own draft survives a reload", async (ctx) => {
+  it("user to user with the same permission: B starts empty and never sees A's draft; A's draft stays kept for A only, and returns when A signs in again (KF-17)", async (ctx) => {
     if (SKIP(ctx)) return;
     const page = await open({ kind: "availability" });
     await typeNote(page);
@@ -155,16 +156,19 @@ describe("F6: private drafts belong to one identity", () => {
     await expect(page.locator("[data-draft-restored]")).toBeVisible();
     await h(page, "setIdentity('manager-c','manager')");
     await expect(page.getByLabel("Note")).toHaveValue("");
-    expect(JSON.stringify(await h(page, "storage()"))).not.toContain("PRIVATE");
+    expect(await page.locator("body").innerText()).not.toContain("PRIVATE availability note");
+    expect((await h<string[]>(page, "keys()")).filter((k) => k.includes("manager-c"))).toEqual([]); // nothing of A's is filed under B
+    await h(page, "setIdentity('manager-a','manager')");
+    await expect(page.getByLabel("Note")).toHaveValue("PRIVATE availability note"); // A's work was not thrown away by B signing in
   });
-  it("sign-out and an unknown identity show nothing and keep nothing", async (ctx) => {
+  it("a session that ends by itself shows nothing and discards nothing: the work stays kept for its own account (KF-17)", async (ctx) => {
     if (SKIP(ctx)) return;
     const page = await open({ kind: "availability" });
     await typeNote(page);
     await h(page, "signOut()");
     await expect(page.locator("[data-records]")).toContainText("Sign in to see coordination records");
     expect(await page.locator("body").innerText()).not.toContain("PRIVATE availability note");
-    expect(await h<string[]>(page, "keys()")).toEqual([]);
+    expect((await h<string[]>(page, "keys()")).filter((k) => k.includes("manager-a")).length).toBeGreaterThan(0);
   });
   it("a legacy event-only draft is purged and never assigned to whoever is signed in", async (ctx) => {
     if (SKIP(ctx)) return;

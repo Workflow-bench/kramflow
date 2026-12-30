@@ -77,6 +77,30 @@ export async function readRunEvents(client: SupabaseClient, eventId: string, opt
   return { enabled: true, ok: true, events };
 }
 
+/**
+ * The records of one run AND of the runs it continues. A recovery from Finish opens a new run and writes the run it continues in the detail of its first command (`continuesRunId`); the ended run is not touched. A report of "the run" must
+ * show what the show really did, so it reads the chain: the earlier run's records first, then this run's. Bounded (hops) and cycle-safe; a link that cannot be read ends the chain and the result says so.
+ */
+export async function readRunChain(client: SupabaseClient, eventId: string, runId: string, opts: { limit?: number; hops?: number } = {}): Promise<LogRead & { chain: string[]; broken?: boolean }> {
+  const limit = opts.limit ?? 1000;
+  const first = await readRunEvents(client, eventId, { runId, limit });
+  if (!first.enabled || !first.ok) return { ...first, chain: [runId] };
+  let events = first.events;
+  const chain = [runId];
+  let from = first.events;
+  for (let hop = 0; hop < (opts.hops ?? 8); hop++) {
+    const link = from.find((e) => e.kind === "command" && typeof (e.detail as { continuesRunId?: unknown } | undefined)?.continuesRunId === "string");
+    const prev = (link?.detail as { continuesRunId?: string } | undefined)?.continuesRunId;
+    if (!prev || chain.includes(prev)) break;
+    const r = await readRunEvents(client, eventId, { runId: prev, limit });
+    if (!r.enabled || !r.ok) return { enabled: true, ok: true, events, chain, broken: true };
+    chain.unshift(prev);
+    events = [...r.events, ...events];
+    from = r.events;
+  }
+  return { enabled: true, ok: true, events, chain };
+}
+
 function mapRow(r: Record<string, unknown>): RunEventRow {
   const s = (k: string) => (r[k] as string | null | undefined) ?? null;
   return {

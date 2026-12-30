@@ -1,46 +1,30 @@
 import { test, expect } from "@playwright/test";
+import { accountId, deleteFixtureEvent, eventOwner } from "../scripts/ci/admin.mjs";
+import { assertLocalTarget } from "../scripts/ci/target-guard.mjs";
 
-// Real end-to-end smoke test against the actual running dev server and a
-// real Supabase project — no mocking. Requires a provisioned test account:
-// run `node --env-file=.env.local scripts/provision-test-account.mjs`
-// once locally first (writes .env.test.local, gitignored). Skips itself
-// with a clear message rather than failing CI/local runs for everyone
-// when that hasn't been done yet.
+// Real end-to-end smoke test against the running dev server and a real database — no mocking — but only ever the
+// throwaway local Supabase stack (ci/supabase, see e2e/README.md). It does not skip when something is missing: it fails.
+assertLocalTarget(process.env);
 const email = process.env.E2E_TEST_EMAIL;
 const password = process.env.E2E_TEST_PASSWORD;
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-// Free-tier accounts are capped at 3 events (lib/server/plan-limits.ts) —
-// a real, correct limit, not a bug. Since this test reuses the same
-// account run after run, it has to clean up its own events first or it
-// eventually hits that cap and every subsequent run fails with a 403 that
-// has nothing to do with what the test is actually checking. Uses the
-// service-role key directly (same credentials already required for this
-// spec to run at all) rather than the UI, so cleanup doesn't depend on
-// the very create/delete flow being tested.
-async function deleteAllEventsForTestAccount() {
-  const usersRes = await fetch(`${supabaseUrl}/auth/v1/admin/users?per_page=1000`, {
-    headers: { apikey: serviceKey!, Authorization: `Bearer ${serviceKey}` },
-  });
-  const { users } = await usersRes.json();
-  const user = users.find((u: { email?: string }) => u.email?.toLowerCase() === email);
-  if (!user) return;
-  await fetch(`${supabaseUrl}/rest/v1/events?owner_id=eq.${user.id}`, {
-    method: "DELETE",
-    headers: { apikey: serviceKey!, Authorization: `Bearer ${serviceKey}`, Prefer: "return=minimal" },
-  });
-}
 
 test.describe("auth golden path", () => {
-  test.skip(
-    !email || !password,
-    "E2E_TEST_EMAIL/E2E_TEST_PASSWORD not set — run scripts/provision-test-account.mjs first (see e2e/README.md)"
-  );
-  test.skip(!supabaseUrl || !serviceKey, "NEXT_PUBLIC_SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY not set — needed to reset the test account's events before each run");
+  // Only events this test created are removed, by exact id.
+  const created: string[] = [];
+  let ownerId = "";
 
-  test.beforeEach(async () => {
-    await deleteAllEventsForTestAccount();
+  test.beforeAll(async () => {
+    expect(email && password, "E2E_TEST_EMAIL / E2E_TEST_PASSWORD are not set; run scripts/ci/provision-ci-account.mjs").toBeTruthy();
+    ownerId = (await accountId(process.env, email!)) ?? "";
+    expect(ownerId, "the test account does not exist on the local stack").toBeTruthy();
+  });
+
+  test.afterEach(async () => {
+    for (const id of created.splice(0)) {
+      expect(await deleteFixtureEvent(process.env, id, ownerId), `delete fixture event ${id}`).toBe(1);
+      expect(await eventOwner(process.env, id)).toBeNull();
+      console.log(`[e2e] fixture event ${id} deleted and confirmed gone`);
+    }
   });
 
   test("login -> dashboard -> create event -> logout -> redirected to login", async ({ page }) => {
@@ -74,6 +58,12 @@ test.describe("auth golden path", () => {
     // directly rather than trying to detect which branch happened.
     const response = await createResponse;
     expect(response.ok(), `POST /api/events -> ${response.status()}: ${await response.text()}`).toBe(true);
+    const body = await response.json();
+    const eventId: string = body.event?.id ?? body.id;
+    created.push(eventId);
+    // The row really is in the local database, under this account.
+    expect(await eventOwner(process.env, eventId)).toMatchObject({ name: eventName, owner_id: ownerId });
+    console.log(`[e2e] fixture event ${eventId} created by account ${ownerId}`);
 
     await page.goto("/dashboard");
     await expect(page.getByRole("heading", { name: eventName })).toBeVisible();

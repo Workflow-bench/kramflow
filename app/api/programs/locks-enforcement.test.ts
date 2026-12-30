@@ -44,7 +44,9 @@ describe("a lock held by someone else stops every write to that cue", () => {
     expect((await out(await patch.DELETE(new Request("http://x?eventId=e1", { method: "DELETE" }), { params: Promise.resolve({ id: "c2" }) }))).status).toBe(200);
     actor = "u-ana";
     expect((await out(await patch.DELETE(new Request("http://x?eventId=e1", { method: "DELETE" }), { params: Promise.resolve({ id: "c1" }) }))).status).toBe(200);
-    expect(rpcCalls.map((c) => c.args.p_id)).toEqual(["c2", "c1"]);
+    // the delete is the one transactional function (delete_program_to_trash); both cues are gone, the third is untouched
+    expect(fake.rows("programs").map((r) => r.id)).toEqual(["c3"]);
+    expect(fake.rows("program_trash").map((r) => r.program_id).sort()).toEqual(["c1", "c2"]);
   });
   it("an expired lock blocks nothing", async () => {
     Object.assign(fake.rows("program_locks")[0], { expires_at: new Date(Date.now() - 1000).toISOString() });

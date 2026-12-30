@@ -1,5 +1,6 @@
 "use client";
 
+import { CountdownText } from "@/components/ui/countdown-text";
 import { useEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
@@ -51,6 +52,7 @@ import { Button, LinkButton } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ConfirmDialog, useConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EditorHistoryOwner } from "@/lib/editor-history-owner";
 import { isTopmostOverlay, popOverlay, pushOverlay } from "@/components/ui/overlay-stack";
 import { MaybeTooltip } from "@/components/ui/tooltip";
 import { useToast } from "@/components/ui/toast";
@@ -280,7 +282,7 @@ export default function RemotePage() {
   const [panelMsg, setPanelMsg] = useState<{ panel: Panel; ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState<"notes" | "alert" | null>(null);
   const savingRef = useRef<"notes" | "alert" | null>(null);
-  const [ask, setAsk] = useState<{ to: Panel | "nav"; href?: string } | null>(null);
+  const [ask, setAsk] = useState<{ to: Panel | "nav" | "back"; href?: string } | null>(null);
   const [bAttempts, setBAttempts] = useState<BAttempt[]>([]);
   const [stopAsk, setStopAsk] = useState<number | null>(null);
   if (ctxSeen !== ctxKey) {
@@ -302,6 +304,20 @@ export default function RemotePage() {
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
+  }, [anyDirty]);
+  // Browser Back stays in this document after in-app navigation, so beforeunload never fires for it. While text is typed the
+  // page owns one history entry (lib/editor-history-owner.ts) and Back asks the same question as every other way out.
+  const history = useRef<EditorHistoryOwner | null>(null);
+  const dirtyRef = useRef(anyDirty);
+  useEffect(() => { dirtyRef.current = anyDirty; });
+  useEffect(() => {
+    const owner = new EditorHistoryOwner(window, { isProtected: () => dirtyRef.current, onBackClose: () => {}, onBackProtected: () => setAsk({ to: "back" }) });
+    history.current = owner;
+    return () => { owner.dispose(); history.current = null; };
+  }, []);
+  useEffect(() => {
+    if (anyDirty) history.current?.open("remote-composer");
+    else history.current?.close();
   }, [anyDirty]);
   useEffect(() => { const g = genRef; return () => { g.current = -1; }; }, []); // true unmount: every completion is silent from here on
 
@@ -326,7 +342,7 @@ export default function RemotePage() {
   const sigOf = (kind: "normal" | "emergency", title: string, message: string) => `${kind}|${title}|${message}`;
   const visibleAttempts = bAttempts.filter((a) => a.gen === gen);
   const bcastMay = !!bcastD && visibleAttempts.some((a) => a.sig === sigOf("normal", bcastD.text.trim(), ""));
-  const askFor = ask?.to === "nav" ? "nav" : panel;
+  const askFor = ask?.to === "nav" || ask?.to === "back" ? "nav" : panel;
   const maybe = askFor === "nav" ? !!(notesDirty && notes?.maybeSent) || !!(alertDirty && alertD?.maybeSent) || bcastMay : askFor === "notes" ? !!notes?.maybeSent : askFor === "alert" ? !!alertD?.maybeSent : askFor === "broadcast" ? bcastMay : false;
   const discardWords = maybe
     ? "A send you already made for this text may have gone through: its answer is not known (see the notice on the screen). Discarding only removes the text from this screen. It cannot cancel or undo what may already have been saved, and nothing is sent again."
@@ -654,7 +670,7 @@ export default function RemotePage() {
       />
 
       {/* Main focus: current + next, huge countdown. The page scrolls as a whole (no hidden overflow); the thumb zone below stays pinned and scrolls inside itself if it cannot fit. */}
-      <div className="flex-1 flex flex-col items-center px-4 sm:px-6 text-center py-4 min-h-[30dvh]" style={{ justifyContent: "safe center" }}>
+      <div className="flex-1 flex flex-col items-center px-[min(1rem,5vw)] sm:px-[min(1.5rem,3.75vw)] text-center py-4 min-h-[30dvh]" style={{ justifyContent: "safe center" }}>
         {currentOrder === null ? (
           <p className="text-body text-muted">Not started</p>
         ) : isFinished ? (
@@ -674,7 +690,10 @@ export default function RemotePage() {
               const isLong = clockLabel.length > 6;
               return (
                 <div className="mt-8 w-full max-w-xs">
-                  <p className={cn("tabular-nums", isLong ? "text-title" : "text-hero", countdown.isOverrun ? "text-status-red" : "text-primary")}>{clockLabel}</p>
+                  {/* The figure may use the page's side padding: with enlarged text on a narrow phone the column is what limits it. */}
+                  <div className="-mx-[min(1rem,4vw)]">
+                    <CountdownText remainingSeconds={countdown.remainingSeconds} isOverrun={countdown.isOverrun} size={isLong ? "var(--text-title)" : "var(--text-hero)"} className={cn(isLong ? "text-title" : "text-hero", countdown.isOverrun ? "text-status-red" : "text-primary")} />
+                  </div>
                   <div className="mt-4">
                     <ProgressBar fraction={countdown.fraction} tone={state.pausedAt ? "orange" : countdown.isOverrun ? "red" : "green"} />
                   </div>
@@ -746,7 +765,7 @@ export default function RemotePage() {
                 aria-label={next_ ? `Next cue: ${next_.title}` : "Next cue"}
               >
                 <span>Next cue</span>
-                {next_ && <span className={`text-console-sm font-normal opacity-75 px-4 line-clamp-2 ${WRAP}`}>{next_.title}</span>}
+                {next_ && <span className={`text-console-sm font-normal opacity-75 px-4 line-clamp-2 overflow-x-visible! overflow-y-clip! ${WRAP}`}>{next_.title}</span>}
               </BigActionButton>
             </MaybeTooltip>
 
@@ -835,7 +854,9 @@ export default function RemotePage() {
           const a = ask;
           setAsk(null);
           if (!a) return;
-          if (a.to === "nav") { setNotesDraft(null); setAlertD(null); setBcastD(null); window.location.href = a.href ?? `/e/${eventId}/operator`; }
+          // Back: drop the text, give back our history entry, then take the Back the person asked for.
+          if (a.to === "back") { setNotesDraft(null); setAlertD(null); setBcastD(null); dirtyRef.current = false; history.current?.close(); window.history.back(); }
+          else if (a.to === "nav") { setNotesDraft(null); setAlertD(null); setBcastD(null); window.location.href = a.href ?? `/e/${eventId}/operator`; }
           else applyPanel(a.to);
         }}
         onCancel={() => setAsk(null)}

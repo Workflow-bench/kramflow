@@ -10,6 +10,8 @@ export interface Cfg {
   /** "stale": refetchSessions never delivers new sections (shows the page does not depend on it). */
   refetch?: "ok" | "stale";
   role?: "owner" | "viewer";
+  /** What the "server" answers to DELETE /api/programs/:id (KF-04). Default 200, applied to the database. */
+  del?: number | "network" | "lost-ack" | "drop-keepalive";
 }
 const w = window as unknown as Record<string, unknown>;
 export const cfg = ((w.__cfg ?? {}) as Cfg);
@@ -95,6 +97,7 @@ const queue: Call[] = [];
 const J = (s: number, b: unknown) => new Response(JSON.stringify(b), { status: s });
 const writes: string[] = [];
 const programPosts: unknown[] = [];
+const deletes: { id: string; keepalive: boolean; at: number }[] = [];
 // R1 correction F4: the new mutations (duplicate, cancel / reinstate cue, archive / cancel / restore / uncancel show) and the
 // ordinary cue save (PATCH) are QUEUED so a test decides what the "server" does: answer, lose the reply after applying,
 // never deliver, hang, or send a corrupt 2xx. Transport fixtures only; no server logic runs for these.
@@ -118,6 +121,20 @@ w.fetch = async (input: unknown, init?: RequestInit) => {
     });
   }
   if (method !== "GET") writes.push(`${method} ${url}`);
+  // KF-04: cue delete. Every DELETE is recorded (with whether it carried keepalive) and answered as cfg.del says; only a 2xx removes the row.
+  if (method === "DELETE" && /^\/api\/programs\/[^/?]+/.test(url)) {
+    const id = decodeURIComponent(url.split("?")[0].split("/")[3]);
+    deletes.push({ id, keepalive: !!(init as { keepalive?: boolean } | undefined)?.keepalive, at: Date.now() });
+    const mode = cfg.del ?? 200;
+    const ok2xx = typeof mode === "number" ? mode >= 200 && mode < 300 : mode === "drop-keepalive";
+    if (mode === "network") throw new TypeError("fixture: connection lost");
+    // lost acknowledgement: the server APPLIED the delete, the answer never arrived.
+    if (mode === "lost-ack") { db.programs = (db.programs as Row[]).filter((p) => p.id !== id); save(); throw new TypeError("fixture: answer lost"); }
+    // an unload delivery that never arrives (keepalive requests are dropped); a normal request is answered 200.
+    if (mode === "drop-keepalive" && (init as { keepalive?: boolean } | undefined)?.keepalive) throw new TypeError("fixture: unload request not delivered");
+    if (ok2xx) { db.programs = (db.programs as Row[]).filter((p) => p.id !== id); save(); }
+    return J(typeof mode === "number" ? mode : 200, ok2xx ? { ok: true, restorable: true } : { ok: false, error: "refused by fixture" });
+  }
   if (url.startsWith("/api/programs?")) {
     const sid = new URL(url, "http://x").searchParams.get("sessionId");
     return J(200, { ok: true, programs: (db.programs as Row[]).filter((p) => p.session_id === sid).sort((a, b) => (a.sort_order as number) - (b.sort_order as number)) });
@@ -172,6 +189,7 @@ w.__h = {
   /** Section POSTs and GETs seen by the "server", with their bodies. */
   calls: () => queue.map((c) => ({ method: c.method, url: c.url, body: c.body, aborted: !!c.signal?.aborted })),
   writes: () => writes,
+  deletes: () => deletes,
   programPosts: () => programPosts,
   db: () => JSON.parse(JSON.stringify(db)),
   /** Answer queued call i as the real route would (commit + 201/200/4xx). */

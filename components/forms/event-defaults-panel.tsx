@@ -80,7 +80,7 @@ function Failed({ what, failure, onRetry, busy, readOnly }: { what: string; fail
 
 function Conflict({ rows, onStored, onMine }: { rows: { label: string; mine: string; stored: string; changedByMe: boolean }[]; onStored: () => void; onMine: () => void }) {
   return (
-    <div role="alert" className="mt-3 flex flex-col gap-3 rounded-panel border border-status-orange/30 bg-card px-4 py-3" data-conflict>
+    <div role="alert" className="mt-3 flex flex-col gap-3 rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3" data-conflict>
       <div>
         <p className="text-console-sm text-status-orange">These were changed somewhere else after you opened them. Nothing was saved, and your text is kept here.</p>
         <p className="text-console-meta text-muted-2 mt-1">Fields you changed are marked Yours; the others only changed elsewhere. Choose what to keep.</p>
@@ -217,12 +217,12 @@ function OwnershipSection({ o }: { o: OwnershipApi }) {
   return (
     <section aria-label="Where records come from" data-ownership>
       <details className="rounded-panel border border-line-soft" data-sources>
-        <summary className="cursor-pointer rounded-panel px-4 py-3 text-console-sm text-primary hover:bg-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [@media(pointer:coarse)]:min-h-11">
+        <summary className="cursor-pointer rounded-panel px-fit-4 py-3 text-console-sm text-primary hover:bg-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [@media(pointer:coarse)]:min-h-11">
           <h3 className="inline text-console-sm font-medium">Where records come from</h3>{" "}
           {status && <span className={`text-console-meta ${o.load === "failed" ? "text-status-red" : "text-status-orange"}`} data-sources-status>{status}</span>}
           <span className="block text-console-meta text-muted-2">Which system a record was copied from, so you edit it at its source. This is about where data comes from, not about who owns the event.</span>
         </summary>
-        <div className="border-t border-line-soft px-4 py-3">
+        <div className="border-t border-line-soft px-fit-4 py-3">
       {o.load === "loading" && <p className="text-console-sm text-muted" role="status">Loading…</p>}
       {o.load === "failed" && <Failed what="The record sources" failure={o.failure} onRetry={o.retry} busy={o.busy} readOnly />}
       {o.data && (

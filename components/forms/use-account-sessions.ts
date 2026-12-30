@@ -35,7 +35,7 @@ const at = (ms: number) => new Date(ms).toLocaleTimeString();
 export interface AccountSessionsApi {
   accountId: string | null; load: S["load"]; failure: AccountFailure | null; data: AccountSessions | null; stale: string | null; busy: boolean; refreshing: boolean;
   phase: EverywherePhase; again: boolean; ack: boolean; unresolved: UnresolvedAttempt[]; refusal: LastRefusal | null; afterUnknown: S["afterUnknown"]; announce: string;
-  activate: () => void; refresh: () => void; askEverywhere: () => void; cancelEverywhere: () => void; confirmEverywhere: () => Promise<void>; setAck: (v: boolean) => void;
+  activate: () => void; refresh: () => void; askEverywhere: () => void; cancelEverywhere: () => void; confirmEverywhere: (opts?: { discard?: boolean }) => Promise<void>; setAck: (v: boolean) => void;
   /** Hides the notice of one unresolved attempt. Presentation only: it cannot settle, undo or cancel that request. */
   stopShowing: (attemptId: string) => void; dismissRefusal: () => void;
 }
@@ -93,7 +93,7 @@ export function useAccountSessions(): AccountSessionsApi {
   const stopShowing = useCallback((id: string) => setS((h) => ({ ...h, unresolved: h.unresolved.filter((u) => u.attemptId !== id), afterUnknown: h.unresolved.some((u) => u.attemptId !== id) ? h.afterUnknown : null })), []);
   const dismissRefusal = useCallback(() => setS((h) => ({ ...h, refusal: null })), []);
 
-  const confirmEverywhere = useCallback(async () => {
+  const confirmEverywhere = useCallback(async (opts?: { discard?: boolean }) => {
     const cur = ref.current;
     if (sending.current || cur.phase !== "confirm" || !userId) return; // a second click while the first is in flight does nothing
     if (cur.again && !cur.ack) return; // a new request after an unknown one needs the explicit acknowledgement
@@ -109,7 +109,7 @@ export function useAccountSessions(): AccountSessionsApi {
     };
     // the panel asked the keep-editing question before calling this, so the provider is told it has been asked
     let outcome: Awaited<ReturnType<typeof auth.signOutEverywhere>>;
-    try { outcome = await signOutEverywhere.current(userId, attemptId, onLate, { asked: true }); } catch { outcome = { kind: "unknown" }; }
+    try { outcome = await signOutEverywhere.current(userId, attemptId, onLate, { asked: true, discard: !!opts?.discard }); } catch { outcome = { kind: "unknown" }; }
     sending.current = false;
     if (!mounted.current || genRef.current !== mine) return; // an older account's answer never settles a newer account's view
     if (outcome.kind === "done") return; // done: the auth provider has already cleared this browser's identity and is leaving the page

@@ -7,6 +7,7 @@ import { type Browser, type BrowserContext, type Page } from "playwright-core";
 import { expect } from "@playwright/test";
 import { afterAll, beforeAll, describe, it, vi } from "vitest";
 import { prepare, STUBS, type Prepared } from "../run-authority/build";
+import { splitOf } from "../legibility";
 
 vi.setConfig({ testTimeout: 180_000 }); // generous: each test opens real browser contexts; the machine can be heavily loaded by unrelated work (load average 20-30 was observed), so slowness must not look like a defect
 // Settings 11 Navigation: the REAL Settings page, section switcher, header bar, workspace hook, preference store and the shared work-risk registry, in installed Chrome. Pages are served over http from a local static server so two tabs of ONE
@@ -386,6 +387,7 @@ describe("geometry: 320x700, 390x844, 1024x600, 1200x750 at normal and 200% text
       });
       expect(m.clipped, "clipped").toEqual([]); expect(m.overlaps, "overlaps").toEqual([]); // The page may already scroll sideways because of the shared header at this size (not this section); the Navigation panel, its notices and conflict state must add nothing to it.
       expect(m.pageOverflow, "page overflow added by the panel").toBeLessThanOrEqual(Math.max(0, baseOverflow));
+      expect(await splitOf(p, ["Coordinate", "Departments", "acknowledgements,"]), "words kept whole").toEqual([]);
       if (coarse) { expect(m.coarse).toBe(true); expect(m.small, "targets under 44px").toEqual([]); }
       await expect(p.locator('a[href$="/remote"]')).toHaveCount(1); expect(await p.locator("[data-nav-trigger]").count()).toBeGreaterThan(0);
       if (process.env.SHOTS_DIR) await p.screenshot({ path: `${process.env.SHOTS_DIR}/navprefs-${size.width}x${size.height}-${zoom}pct.png`, fullPage: true });

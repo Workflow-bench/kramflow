@@ -155,7 +155,7 @@ export function EventDangerNotices({ x, onGone }: { x: EventDangerApi; onGone?: 
     <>
       <div aria-live="polite" className={shown.length || x.warnings.length ? "mb-4 flex flex-col gap-3" : undefined}>
         {shown.map((a) => (
-          <div key={a.id} role={a.phase === "unknown" ? "alert" : "status"} className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-primary" data-danger-notice={a.phase}>
+          <div key={a.id} role={a.phase === "unknown" ? "alert" : "status"} className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-primary" data-danger-notice={a.phase}>
             <p className={`font-medium ${WRAP}`}>{a.label}: {a.phase === "pending" ? "sending…" : a.phase === "unknown" ? "no confirmed result" : a.phase === "done" ? "confirmed" : "refused"}</p>
             <p className={`text-muted ${WRAP}`}>{a.message}</p>
             {a.phase === "unknown" && <p className="text-muted">Nothing will be sent again by itself.</p>}
@@ -169,7 +169,7 @@ export function EventDangerNotices({ x, onGone }: { x: EventDangerApi; onGone?: 
           </div>
         ))}
         {x.warnings.map((w) => (
-          <div key={w.id} role="alert" className="rounded-panel border border-status-orange/30 bg-card px-4 py-3 text-console-sm text-primary" data-danger-warning>
+          <div key={w.id} role="alert" className="rounded-panel border border-status-orange/30 bg-card px-fit-4 py-3 text-console-sm text-primary" data-danger-warning>
             <p className={WRAP}>{w.text}</p>
             {w.unresolved
               ? <Button className="mt-2" size="sm" variant="ghost" onClick={() => setStopWarningId(w.id)} data-danger-warning-stop>Stop tracking</Button>

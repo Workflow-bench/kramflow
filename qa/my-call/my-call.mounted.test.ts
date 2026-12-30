@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { brokenWords } from "../legibility";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { type Browser, type BrowserContext, type Page } from "playwright-core";
@@ -500,6 +501,7 @@ describe("M06: text containment", () => {
       const bad = await containment(p);
       await shot(p, `my-call-${w}x${hgt}${big ? "-200" : ""}`);
       expect(bad.slice(0, 12)).toEqual([]);
+      expect([...new Set(await brokenWords(p))], "no word is split across lines").toEqual([]);
       expect(errorsOf.get(p)).toEqual([]);
     });
   }

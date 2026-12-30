@@ -44,7 +44,7 @@ function Person({ who, status, grants, open = false }: { who: string; status: st
   const allowed = e.lines.filter((l) => l.allowed);
   const denied = e.lines.filter((l) => !l.allowed);
   return (
-    <details className="rounded-panel border border-line-soft px-3 py-2" open={open} data-person={who}>
+    <details className="rounded-panel border border-line-soft px-fit-3 py-2" open={open} data-person={who}>
       <summary className="cursor-pointer text-console-sm text-primary [overflow-wrap:anywhere]">{who} <span className="text-muted-2">({status}) · {pending ? "no access until they accept" : e.sentence}</span></summary>
       {pending && <p className="mt-1 text-console-meta text-muted-2">They have been invited but have not accepted, so they can do nothing yet. What follows is what they would be able to do.</p>}
       <ul className="mt-2 grid gap-1 sm:grid-cols-2">

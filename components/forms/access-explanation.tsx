@@ -49,8 +49,8 @@ function Person({ who, status, grants, readable, open = false }: { who: string; 
   const allowed = e.lines.filter((l) => l.allowed);
   const denied = e.lines.filter((l) => !l.allowed);
   return (
-    <details className="rounded-panel border border-line-soft px-3 py-2" open={open} data-person={who}>
-      <summary className="cursor-pointer -mx-3 -my-2 rounded-panel px-3 py-2 text-console-sm text-primary [overflow-wrap:anywhere] hover:bg-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:py-2.5">{who} <span className="text-muted-2">({status}) · {pending ? "no access until they accept" : `${allowed.length} abilities`}</span></summary>
+    <details className="rounded-panel border border-line-soft px-fit-3 py-2" open={open} data-person={who}>
+      <summary className="cursor-pointer -mx-[max(4px,calc(24px-0.75rem))] -my-2 rounded-panel px-fit-3 sm:-mx-3 py-2 text-console-sm text-primary [overflow-wrap:anywhere] hover:bg-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:py-2.5">{who} <span className="text-muted-2">({status}) · {pending ? "no access until they accept" : `${allowed.length} abilities`}</span></summary>
       {pending && <p className="mt-1 text-console-meta text-muted-2">They have been invited but have not accepted, so they can do nothing yet. What follows is what they would be able to do.</p>}
       <p className="mt-2 text-console-meta text-muted-2">Grants:</p>
       <ul className="flex flex-col gap-0.5">{grants.map((g, i) => <li key={i} className="text-console-sm [overflow-wrap:anywhere]">{g.scope.kind === "event" ? `${grantPresetLabel(g.role)} for ${g.label}` : `${grantPresetLabel(g.role)} at ${g.label}`}{g.only ? ` (limited)` : ""}</li>)}</ul>

@@ -34,7 +34,7 @@ export function Disclosure({
     <details className={cn("rounded-panel border border-line-soft", className)} {...details}>
       <summary
         className={cn(
-          "cursor-pointer rounded-panel px-4 py-3 text-console-sm text-primary hover:bg-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [@media(pointer:coarse)]:min-h-11",
+          "cursor-pointer rounded-panel px-fit-4 py-3 text-console-sm text-primary hover:bg-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [@media(pointer:coarse)]:min-h-11",
           summaryClassName
         )}
       >
@@ -42,7 +42,7 @@ export function Disclosure({
         {status ? <> <span className="text-console-meta">{status}</span></> : null}
         {description ? <span className="block text-console-meta text-muted-2">{description}</span> : null}
       </summary>
-      <div className={cn("border-t border-line-soft px-4 py-3", bodyClassName)}>{children}</div>
+      <div className={cn("border-t border-line-soft px-fit-4 py-3", bodyClassName)}>{children}</div>
     </details>
   );
 }

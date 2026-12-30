@@ -83,7 +83,7 @@ export function MessagesPanel() {
           onClick={() => setEmergencyOpen((v) => !v)}
           aria-expanded={emergencyOpen}
           aria-controls={`${baseId}-emergency`}
-          className="w-full flex items-center gap-2 px-3 py-2.5 text-left text-console-sm text-status-red font-medium cursor-pointer hover:bg-status-red/10 rounded-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+          className="w-full flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2.5 text-left text-console-sm text-status-red font-medium cursor-pointer hover:bg-status-red/10 rounded-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
         >
           <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden="true" />
           Emergency
@@ -99,7 +99,7 @@ export function MessagesPanel() {
         </div>
       </div>
 
-      <div role="tablist" aria-label="Message type" className="grid grid-cols-2 gap-1 rounded-control border border-line-soft p-1">
+      <div role="tablist" aria-label="Message type" className="flex flex-wrap gap-1 rounded-control border border-line-soft p-1">
         {(Object.keys(MODE_COPY) as Mode[]).map((m) => (
           <button
             key={m}
@@ -119,7 +119,7 @@ export function MessagesPanel() {
               }
             }}
             className={cn(
-              "min-h-9 rounded-[5px] px-3 py-1.5 text-console-sm cursor-pointer transition-colors",
+              "min-h-9 flex-1 rounded-[5px] px-3 py-1.5 text-console-sm cursor-pointer transition-colors",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
               mode === m ? "bg-raised text-primary font-medium" : "text-muted hover:text-primary"
             )}

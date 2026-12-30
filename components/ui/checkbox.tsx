@@ -55,7 +55,8 @@ export function Checkbox({
   return (
     <label
       className={cn(
-        "flex gap-2",
+        // The words move under the box, at full width, when enlarged text leaves too little beside it.
+        "flex flex-wrap gap-2",
         description ? "items-start" : "items-center",
         !hideLabel && "[@media(pointer:coarse)]:min-h-11",
         disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer",
@@ -77,7 +78,7 @@ export function Checkbox({
           inputProps?.className
         )}
       />
-      <span className={cn("min-w-0 [overflow-wrap:anywhere]", hideLabel && "sr-only")}>
+      <span className={cn("min-w-0 grow basis-[min(7rem,100%)] [overflow-wrap:anywhere]", hideLabel && "sr-only")}>
         <span className={cn("block text-console-sm text-muted", labelClassName)}>{label}</span>
         {description && <span id={descId} className="mt-0.5 block text-console-meta text-muted-2">{description}</span>}
       </span>

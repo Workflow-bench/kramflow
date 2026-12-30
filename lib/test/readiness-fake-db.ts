@@ -189,11 +189,52 @@ export function makeReadinessFake() {
     writes.push({ table: "programs", op: "delete", row: { deleted: doomed.length } });
     return { data: { status: "ok", deleted: doomed.map((p) => String(p.id)) }, error: null };
   };
+  // MODEL of restore_program_from_trash (supabase/migrations/20261220090000_trash_keeps_presenter_contact.sql). One step, no await: all of it or none. The real transaction, the row lock and the failure
+  // injection are proven on Postgres (supabase/tests/trash_presenter_contact.sql, e2e/cue-trash.spec.ts); this model only lets the application protocol be tested around it.
+  atomic.restore_program_from_trash = (a) => {
+    const tr = t("program_trash").find((x) => x.id === a.p_trash_id && x.event_id === a.p_event_id && !x.restored_at);
+    if (!tr) return { data: { status: "not_found" }, error: null };
+    const snap = { ...(tr.snapshot as Row) };
+    const v = snap.version;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 0) return { data: { status: "invalid_snapshot" }, error: null };
+    const sid = snap.session_id as string | undefined;
+    if (sid && !t("sessions").some((x) => x.id === sid && x.event_id === a.p_event_id)) return { data: { status: "session_gone" }, error: null };
+    const room = t("auditoriums").find((x) => x.id === snap.auditorium_id);
+    if (snap.auditorium_id && room?.deleted_at) return { data: { status: "room_deleted" }, error: null };
+    if (t("programs").some((x) => x.id === snap.id)) return { data: { status: "id_in_use" }, error: null };
+    const inShow = t("programs").filter((x) => x.event_id === a.p_event_id && x.session_id === (sid ?? "")).sort((x, y) => Number(y.sort_order) - Number(x.sort_order));
+    const tail = inShow[0];
+    const wanted = (snap.partition_id as string | null | undefined) ?? null;
+    let placement: "original_section" | "end_of_show" = "end_of_show";
+    if (wanted) {
+      if (tail) { if ((tail.partition_id ?? null) === wanted) placement = "original_section"; }
+      else if (t("partitions").some((x) => x.id === wanted && x.event_id === a.p_event_id)) placement = "original_section";
+    }
+    if (placement === "end_of_show") { snap.partition_id = null; snap.section_label = null; }
+    const row: Row = { ...snap, sort_order: Number(tail?.sort_order ?? 0) + 1, version: v + 1 };
+    const contact = row.presenter_contact as string | null | undefined;
+    if (contact) { t("program_contacts").push({ program_id: row.id, event_id: a.p_event_id, presenter_contact: contact }); row.presenter_contact = null; } // the trigger moves it to the restricted table
+    t("programs").push(row);
+    Object.assign(tr, { restored_at: new Date().toISOString(), restored_by: a.p_user });
+    writes.push({ table: "programs", op: "insert", row: { ...row } });
+    return { data: { status: "restored", program_id: String(row.id), placement }, error: null };
+  };
+  // MODEL of delete_program_to_trash: contact read, snapshot and delete as one step.
+  atomic.delete_program_to_trash = (a) => {
+    const p = t("programs").find((x) => x.id === a.p_id && x.event_id === a.p_event_id);
+    if (!p) return { data: { status: "not_found" }, error: null };
+    const c = t("program_contacts").find((x) => x.program_id === p.id && x.event_id === a.p_event_id);
+    t("program_trash").push({ id: `trash-${String(p.id)}-${t("program_trash").length}`, event_id: a.p_event_id, program_id: p.id, session_id: p.session_id, snapshot: c?.presenter_contact && String(c.presenter_contact).trim() ? { ...p, presenter_contact: c.presenter_contact } : { ...p }, deleted_by: a.p_user, deleted_by_name: a.p_user_name, restored_at: null });
+    tables.programs = t("programs").filter((x) => x.id !== p.id);
+    tables.program_contacts = t("program_contacts").filter((x) => x.program_id !== p.id);
+    writes.push({ table: "programs", op: "delete", row: { id: p.id } });
+    return { data: { status: "ok" }, error: null };
+  };
   async function rpc(fn: string, a: Record<string, unknown>) {
     if (rpcHandlers[fn]) return rpcHandlers[fn](a);
     if (atomic[fn]) {
       if (hooks.atomicMissing) return { data: null, error: { code: "PGRST202", message: "not found" } };
-      if (missing.has(fn === "ops_acquire_lock" || fn === "ops_release_lock" ? "program_locks" : fn === "ops_move_cues" || fn === "ops_delete_cues" ? "programs" : "ops_records")) return { data: null, error: { code: "42P01", message: "missing" } };
+      if (missing.has(fn === "ops_acquire_lock" || fn === "ops_release_lock" ? "program_locks" : fn === "ops_move_cues" || fn === "ops_delete_cues" ? "programs" : fn === "restore_program_from_trash" || fn === "delete_program_to_trash" ? "program_trash" : "ops_records")) return { data: null, error: { code: "42P01", message: "missing" } };
       hooks.beforeAtomic?.(fn);
       return atomic[fn](a);
     }

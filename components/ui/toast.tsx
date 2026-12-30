@@ -1,18 +1,23 @@
 "use client";
 
-import { createContext, useCallback, useContext, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import { toastPlacement, visibleToasts } from "@/lib/toast-placement";
+import { chooseCorner, toastPlacement, visibleToasts, type ToastCorner } from "@/lib/toast-placement";
 import { CheckCircle2, XCircle, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { UNDO_WINDOW_MS } from "@/lib/cue-delete";
 
 type ToastTone = "success" | "error" | "info";
 
 interface ToastAction {
   label: string;
   onClick: () => void;
+  /** The pointer or keyboard focus is on the toast: the clock for this toast is stopped. An action whose own deadline must stay in step with the toast uses these. */
+  onPause?: () => void;
+  /** Pointer and focus have left: the clock runs again from what was left. */
+  onResume?: () => void;
 }
 
 interface ToastItem {
@@ -33,27 +38,88 @@ const ToastContext = createContext<ToastContextValue | null>(null);
 const AUTO_DISMISS_MS = 3500;
 // Longer window when there's an action (e.g. "Undo") to actually click —
 // 3.5s is enough to read a message, not enough to read it, decide, and act.
-const AUTO_DISMISS_WITH_ACTION_MS = 6000;
+// Shared with the cue delete (lib/cue-delete.ts), which sends its DELETE only after this window closes.
+const AUTO_DISMISS_WITH_ACTION_MS = UNDO_WINDOW_MS;
+
+// What a notification must not cover. The shell header's links, buttons and menus, and the Run controls that carry these marks.
+const CLEARANCE = 14;
+const CRITICAL_SELECTOR = "[data-critical-control], [data-authority], [data-unresolved-list], [data-shell-header] :is(a, button, select, input)";
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
   const nextId = useRef(0);
   const placement = toastPlacement(usePathname());
+  // Where the stack sits on a caller screen: top right under the header, unless that would cover a critical control (see lib/toast-placement.ts).
+  const regionRef = useRef<HTMLDivElement>(null);
+  const [corner, setCorner] = useState<ToastCorner>("top-right");
+  const [topInset, setTopInset] = useState(64);
+
+  // One clock per toast, kept here and not in the visible element, so a toast the stack cap hides still expires and one that is paused keeps exactly what was left.
+  const clocks = useRef(new Map<number, { timer: ReturnType<typeof setTimeout> | null; left: number; startedAt: number; action?: ToastAction }>());
+
+  const remove = useCallback((id: number) => {
+    const c = clocks.current.get(id);
+    if (c?.timer) clearTimeout(c.timer);
+    clocks.current.delete(id);
+    setItems((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const arm = useCallback((id: number) => {
+    const c = clocks.current.get(id);
+    if (!c) return;
+    c.startedAt = Date.now();
+    c.timer = setTimeout(() => remove(id), c.left);
+  }, [remove]);
 
   const push = useCallback((tone: ToastTone, message: string, action?: ToastAction) => {
     const id = nextId.current++;
     setItems((prev) => [...prev, { id, tone, message, action }]);
-    setTimeout(
-      () => {
-        setItems((prev) => prev.filter((t) => t.id !== id));
-      },
-      action ? AUTO_DISMISS_WITH_ACTION_MS : AUTO_DISMISS_MS
-    );
+    clocks.current.set(id, { timer: null, left: action ? AUTO_DISMISS_WITH_ACTION_MS : AUTO_DISMISS_MS, startedAt: Date.now(), action });
+    arm(id);
+  }, [arm]);
+
+  const pause = useCallback((id: number) => {
+    const c = clocks.current.get(id);
+    if (!c || !c.timer) return;
+    clearTimeout(c.timer);
+    c.timer = null;
+    c.left = Math.max(0, c.left - (Date.now() - c.startedAt));
+    c.action?.onPause?.();
   }, []);
 
-  const dismiss = useCallback((id: number) => {
-    setItems((prev) => prev.filter((t) => t.id !== id));
-  }, []);
+  const resume = useCallback((id: number) => {
+    const c = clocks.current.get(id);
+    if (!c || c.timer) return;
+    arm(id);
+    c.action?.onResume?.();
+  }, [arm]);
+
+  const dismiss = remove;
+
+  const relocate = useCallback(() => {
+    const el = regionRef.current;
+    if (placement !== "top-right" || !el || !el.firstElementChild) return;
+    const r = el.getBoundingClientRect();
+    const header = document.querySelector("[data-shell-header]");
+    const top = Math.round((header?.getBoundingClientRect().bottom ?? 56) + 8);
+    const critical = [...document.querySelectorAll(CRITICAL_SELECTOR)]
+      .map((e) => e.getBoundingClientRect())
+      .filter((b) => b.width > 0 && b.height > 0)
+      // Inflated by the distance a message travels while it slides in, so it is clear of the control the whole time and not merely at rest.
+      .map((b) => ({ left: b.left - CLEARANCE, top: b.top - CLEARANCE, right: b.right + CLEARANCE, bottom: b.bottom + CLEARANCE }));
+    setTopInset(top);
+    setCorner((prev) => chooseCorner(prev, { w: r.width, h: r.height }, { w: window.innerWidth, h: window.innerHeight }, { top, side: 16, bottom: 24 }, critical));
+  }, [placement]);
+  useLayoutEffect(() => { relocate(); }, [relocate, items]);
+  const shown = items.length > 0;
+  useEffect(() => {
+    if (!shown || placement !== "top-right") return;
+    // The controls move while a message is up (a warning appears, the column scrolls, the window resizes): look again every frame while any message is shown. A few rectangles; it only renders when the corner changes.
+    let frame = 0;
+    const loop = () => { relocate(); frame = requestAnimationFrame(loop); };
+    frame = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(frame);
+  }, [shown, placement, relocate]);
 
   const value: ToastContextValue = {
     success: (message: string, action?: ToastAction) => push("success", message, action),
@@ -77,16 +143,29 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         aria-live="polite"
         aria-atomic="true"
         data-toast-region={placement}
-        className={cn("fixed z-[60] flex flex-col gap-2 pointer-events-none", placement === "top-right" ? "top-16 right-4 max-w-[min(24rem,calc(100vw-2rem))]" : "bottom-6 right-6")}
+        data-toast-corner={placement === "top-right" ? corner : "bottom-right"}
+        ref={regionRef}
+        style={placement === "top-right" && corner.startsWith("top") ? { top: topInset } : undefined}
+        className={cn(
+          "fixed z-[60] flex flex-col gap-2 pointer-events-none",
+          placement === "top-right"
+            ? cn("max-w-[min(24rem,calc(100vw-2rem))]", corner === "top-right" && "right-4", corner === "top-left" && "left-4", corner === "bottom-left" && "left-4 bottom-6", corner === "bottom-right" && "right-4 bottom-6")
+            : "bottom-6 right-6"
+        )}
       >
         <AnimatePresence>
-          {visibleToasts(items, placement).map((item) => (
+          {visibleToasts(items, placement, (t) => Boolean(t.action)).map((item) => (
             <motion.div
               key={item.id}
               initial={{ opacity: 0, y: 12, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 12, scale: 0.96 }}
               transition={{ duration: 0.25, ease: "easeOut" }}
+              // Hover or keyboard focus on a toast with an action stops its clock (and the action's own deadline), so reading it and reaching for the button never races the timer.
+              onMouseEnter={item.action ? () => pause(item.id) : undefined}
+              onMouseLeave={item.action ? () => resume(item.id) : undefined}
+              onFocusCapture={item.action ? () => pause(item.id) : undefined}
+              onBlurCapture={item.action ? (e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) resume(item.id); } : undefined}
               className={cn(
                 // Material, same reasoning as select.tsx's dropdown — a
                 // transient layer floating over whatever page it interrupts,
@@ -127,6 +206,11 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       </div>
     </ToastContext.Provider>
   );
+}
+
+/** The toasts when a provider is mounted, otherwise null (for components that also work without one and keep their own inline message). */
+export function useOptionalToast(): ToastContextValue | null {
+  return useContext(ToastContext);
 }
 
 export function useToast(): ToastContextValue {

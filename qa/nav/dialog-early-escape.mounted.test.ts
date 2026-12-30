@@ -43,7 +43,7 @@ const seen = new WeakMap<Page, { path: string }[]>();
 const calls = async (p: Page) => (seen.get(p) ?? []).slice(); // recorded in the test process, so it survives the page leaving for the start page
 const box = (p: Page, n: RegExp) => p.getByRole("checkbox", { name: n });
 const menuSignOut = async (p: Page) => { const b = p.getByRole("button", { name: /^Sign out$/ }); if (!(await b.isVisible())) await p.locator("[data-account-trigger]").click(); await b.click(); };
-const question = (p: Page) => p.getByRole("alertdialog").filter({ hasText: "Sign out without saving?" });
+const question = (p: Page) => p.getByRole("alertdialog").filter({ hasText: "Sign out and discard local work?" });
 const KEY = "kf.nav.v1.user-aaaa";
 const raw = (p: Page) => p.evaluate((k) => localStorage.getItem(k), KEY);
 
@@ -56,7 +56,9 @@ const HOLD_FRAMES = `(() => { const raf = window.requestAnimationFrame.bind(wind
   const isDlg = (n) => n.nodeType === 1 && (n.matches("[role=alertdialog]") || n.querySelector("[role=alertdialog]"));
   new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (isDlg(n) && window.__escapeAtMount) { window.__escapeAtMountTarget = document.activeElement ? document.activeElement.tagName + ":" + (document.activeElement.textContent || "").trim().slice(0, 20) : "null"; (document.activeElement || document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); } }).observe(document, { childList: true, subtree: true });
 })();`;
-const early = (p: Page, on: boolean) => p.evaluate((x) => { (window as any).__escapeAtMount = x; }, on);
+const early = (p: Page, on: boolean) => p.evaluate((x) => { (window as any).__escapeAtMount = x; if (x) (window as any).__escapeAtMountTarget = undefined; }, on);
+// The question now appears a moment after the click (it first reads what other tabs are sending), so "no dialog yet" is no proof: wait until the dialog really mounted and the early Escape was delivered to it.
+const escapeDelivered = (p: Page) => expect.poll(() => p.evaluate(() => (window as any).__escapeAtMountTarget ?? null)).not.toBeNull();
 const SAVED = JSON.stringify({ v: 1, pinned: ["plan", "run", "displays", "help", "settings"] });
 const inDialog = (p: Page) => question(p).evaluate((d) => d.contains(document.activeElement));
 const hold = (p: Page, ms: number) => p.evaluate((n) => { (window as any).__frameHold = performance.now() + n; }, ms);
@@ -75,7 +77,7 @@ describe("Early input on the shared confirmation dialog (real Settings page, rea
     const p = await open({ stored: { [KEY]: SAVED } }); await goTo(p, "Navigation");
     await box(p, /Readiness/).check(); await box(p, /Brief/).check(); await box(p, /Help/).uncheck();
     for (const opening of ["first", "second"]) {
-      await early(p, true); await menuSignOut(p);
+      await early(p, true); await menuSignOut(p); await escapeDelivered(p);
       await expect(question(p), `${opening} opening: an Escape delivered as the dialog appears must close the question`).toHaveCount(0);
       expect(await calls(p), `${opening} opening: no logout request`).toEqual([]);
       await early(p, false);
@@ -88,7 +90,7 @@ describe("Early input on the shared confirmation dialog (real Settings page, rea
     SKIP(ctx);
     const p = await open({ stored: { [KEY]: SAVED } }); await goTo(p, "Navigation");
     await box(p, /Readiness/).check();
-    await early(p, true); await menuSignOut(p);
+    await early(p, true); await menuSignOut(p); await escapeDelivered(p);
     await expect(question(p)).toHaveCount(0);
     expect(await calls(p)).toEqual([]);
     expect(new URL(p.url()).pathname).not.toBe("/");
